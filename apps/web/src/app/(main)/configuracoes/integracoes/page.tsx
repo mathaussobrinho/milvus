@@ -1,6 +1,16 @@
-import { redirect } from "next/navigation";
+import { AppHeader } from "@/components/shell/AppHeader";
+import { IntegracaoManager } from "./IntegracaoManager";
 
-// Sem tela vazia: Configurações abre no que existe (Perfil).
-export default function Page() {
-  redirect("/configuracoes/perfil");
+export default function IntegracaoPage() {
+  return (
+    <>
+      <AppHeader
+        title="Integração"
+        subtitle="Chaves de API para conectar outras ferramentas ao VisoHelp."
+      />
+      <div className="flex-1 p-4 sm:p-6">
+        <IntegracaoManager />
+      </div>
+    </>
+  );
 }

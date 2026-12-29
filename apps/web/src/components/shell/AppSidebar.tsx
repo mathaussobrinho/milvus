@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Bot,
   Building2,
@@ -10,6 +10,7 @@ import {
   ChevronRight,
   CircleUserRound,
   FolderKanban,
+  KeyRound,
   LayoutDashboard,
   LifeBuoy,
   MonitorSmartphone,
@@ -20,6 +21,7 @@ import {
 } from "lucide-react";
 import { VisoHelpLogo } from "@/components/brand/Logo";
 import { SidebarProfile } from "@/components/shell/SidebarProfile";
+import { apiFetch } from "@/lib/client-api";
 
 type NavItem = { href: string; label: string; icon: LucideIcon };
 
@@ -38,6 +40,11 @@ const cadastrosSub: NavItem[] = [
 const configSub: NavItem[] = [
   { href: "/configuracoes/perfil", label: "Perfil", icon: CircleUserRound },
   { href: "/configuracoes/agente", label: "Agente Windows", icon: Bot },
+];
+
+// Chaves de API: só administrador vê (o backend também exige Admin).
+const configSubAdmin: NavItem[] = [
+  { href: "/configuracoes/integracoes", label: "Integração", icon: KeyRound },
 ];
 
 function NavLink({
@@ -131,6 +138,32 @@ export function AppSidebar({
     null,
   );
   const [configOverride, setConfigOverride] = useState<boolean | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await apiFetch("/api/v1/account/profile");
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as {
+          isMaster?: boolean;
+          role?: string;
+        };
+        if (!cancelled) {
+          setIsAdmin(
+            Boolean(data.isMaster) ||
+              (data.role ?? "").toLowerCase() === "admin",
+          );
+        }
+      } catch {
+        /* sem perfil, o item de Integração fica oculto */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const cadastrosOpen = cadastrosOverride ?? cadastrosActive;
   const configOpen = configOverride ?? configActive;
 
@@ -192,7 +225,7 @@ export function AppSidebar({
             active={configActive}
             onToggle={() => setConfigOverride(!configOpen)}
           >
-            {configSub.map((item) => (
+            {[...configSub, ...(isAdmin ? configSubAdmin : [])].map((item) => (
               <NavLink
                 key={item.href}
                 item={item}
