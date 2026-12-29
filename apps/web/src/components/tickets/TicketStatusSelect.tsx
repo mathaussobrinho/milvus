@@ -65,7 +65,7 @@ export function TicketStatusSelect({
 
   return (
     <select
-      className="w-full max-w-[200px] rounded-lg border border-border bg-background px-2 py-1.5 text-sm disabled:opacity-50"
+      className="w-[9.5rem] rounded-lg border border-border bg-background px-2 py-1.5 text-sm disabled:opacity-50"
       value={value}
       disabled={pending}
       onChange={(e) => void onChange(e.target.value)}

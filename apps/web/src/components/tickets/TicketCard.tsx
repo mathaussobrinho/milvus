@@ -7,6 +7,7 @@ import type {
 import type { CSSProperties } from "react";
 import type { TicketRow } from "./ticketLabels";
 import { GripVertical } from "lucide-react";
+import { ticketProtocol } from "@/lib/ticket-protocol";
 import { initialsOf, priorityLabel, shortTicketId, slaProgress, statusLabel } from "./ticketLabels";
 import { SlaBadge } from "./SlaBadge";
 
@@ -50,7 +51,9 @@ function CardInner({ ticket }: { ticket: TicketRow }) {
 
   return (
     <>
-        <p className="font-mono text-xs text-muted">#{shortTicketId(ticket.id)}</p>
+        <p className="font-mono text-xs text-muted">
+          {ticketProtocol(ticket) ?? `#${shortTicketId(ticket.id)}`}
+        </p>
       <p className="mt-1 line-clamp-2 font-medium leading-snug">{ticket.title}</p>
       {ticket.clientName ? (
         <p className="mt-1 truncate text-xs text-muted">{ticket.clientName}</p>
