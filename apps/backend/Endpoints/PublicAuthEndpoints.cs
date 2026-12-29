@@ -13,16 +13,16 @@ public static class PublicAuthEndpoints
 {
     public static void MapPublicV1Endpoints(this RouteGroupBuilder pub, IHostEnvironment env)
     {
-        pub.MapPost("/auth/login", LoginAsync);
-        pub.MapPost("/auth/forgot-password", ForgotPasswordAsync);
-        pub.MapPost("/auth/reset-password", ResetPasswordAsync);
-        pub.MapGet("/public/client-by-code", ClientByCodeAsync);
-        pub.MapGet("/public/requester-profile", PublicRequesterProfileAsync);
-        pub.MapPost("/public/tickets", PublicCreateTicketAsync);
-        pub.MapGet("/public/my-tickets", PublicMyTicketsAsync);
-        pub.MapGet("/public/tickets/{id:guid}", PublicTicketDetailForClientAsync);
-        pub.MapPost("/public/tickets/{id:guid}/comments", PublicTicketCommentFromClientAsync);
-        pub.MapPost("/agent/sync", AgentSyncAsync);
+        pub.MapPost("/auth/login", LoginAsync).RequireRateLimiting("auth");
+        pub.MapPost("/auth/forgot-password", ForgotPasswordAsync).RequireRateLimiting("auth");
+        pub.MapPost("/auth/reset-password", ResetPasswordAsync).RequireRateLimiting("auth");
+        pub.MapGet("/public/client-by-code", ClientByCodeAsync).RequireRateLimiting("public");
+        pub.MapGet("/public/requester-profile", PublicRequesterProfileAsync).RequireRateLimiting("public");
+        pub.MapPost("/public/tickets", PublicCreateTicketAsync).RequireRateLimiting("public");
+        pub.MapGet("/public/my-tickets", PublicMyTicketsAsync).RequireRateLimiting("public");
+        pub.MapGet("/public/tickets/{id:guid}", PublicTicketDetailForClientAsync).RequireRateLimiting("public");
+        pub.MapPost("/public/tickets/{id:guid}/comments", PublicTicketCommentFromClientAsync).RequireRateLimiting("public");
+        pub.MapPost("/agent/sync", AgentSyncAsync).RequireRateLimiting("agent");
     }
 
     private static string NormalizePublicCode(string? code) =>

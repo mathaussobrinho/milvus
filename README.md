@@ -76,7 +76,26 @@ A variavel `NEXT_PUBLIC_API_URL` em `apps/web/.env.local` e `VITE_API_URL` em `a
 
 Em **Development**, a API aplica migracoes automaticamente ao subir (`MigrateAsync`).
 
-**Seguranca:** a senha do PostgreSQL esta em `appsettings.Development.json` apenas para facilitar o desenvolvimento local. Para nao versionar credenciais, use `dotnet user-secrets` e remova a senha do arquivo.
+**Seguranca (Fase 0):** nenhum segredo fica versionado. `appsettings.json` e
+`appsettings.Development.json` nao contem connection string, chave JWT nem senha
+do master. Em desenvolvimento, configure com user-secrets:
+
+```bash
+cd apps/backend
+dotnet user-secrets set "ConnectionStrings:Postgres" "Host=localhost;Port=5432;Database=visohelp_dev;Username=postgres;Password=<sua-senha-local>"
+dotnet user-secrets set "Jwt:Key" "<chave-aleatoria-com-32-ou-mais-caracteres>"
+dotnet user-secrets set "MasterAnalyst:Password" "<senha-do-master-local>"
+```
+
+Em producao, use variaveis de ambiente (ver `.env.example` na raiz e
+`docker-compose.yml`): `ConnectionStrings__Postgres`, `Jwt__Key`,
+`MasterAnalyst__Email`, `MasterAnalyst__Password`. A API nao sobe sem
+connection string e `Jwt:Key` (>= 32 caracteres).
+
+> ⚠️ Valores antigos ja estiveram neste repositorio publico (chave JWT,
+> connection string e senha do master em `appsettings*.json`). Remover dos
+> arquivos nao apaga o historico do Git: **rotacione esses tres segredos** e
+> avalie limpar o historico / tornar o repositorio privado.
 
 ### Backend
 ```bash
