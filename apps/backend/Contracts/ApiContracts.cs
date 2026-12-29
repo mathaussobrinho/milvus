@@ -12,7 +12,13 @@ public record TicketListItemDto(
     string? AssigneeName,
     Guid? DeviceId,
     DateTimeOffset CreatedAt,
-    DateTimeOffset UpdatedAt);
+    DateTimeOffset UpdatedAt,
+    DateTimeOffset? FirstResponseAt = null,
+    DateTimeOffset? ResolvedAt = null,
+    DateTimeOffset? SlaFirstResponseDueAt = null,
+    DateTimeOffset? SlaResolutionDueAt = null,
+    bool SlaBreached = false,
+    bool SlaAtRisk = false);
 
 public record CreateTicketRequest(
     string Title,
@@ -155,7 +161,8 @@ public record PublicTicketCommentCreateRequest(
     string PublicCode,
     string Body,
     string? AgentKey,
-    string? RequesterEmail);
+    string? RequesterEmail,
+    string? RequesterToken = null);
 
 public record ClientListItemDto(
     Guid Id,
@@ -217,13 +224,14 @@ public record AnalystListItemDto(
     bool MustChangePassword,
     DateTimeOffset? LastLoginAt,
     DateTimeOffset CreatedAt,
-    DateTimeOffset UpdatedAt);
+    DateTimeOffset UpdatedAt,
+    string Role = "Analista");
 
 public record CreateAnalystRequest(string Name, string Email, string Password, bool? MustChangePasswordOnNextLogin, string? Phone);
 
-public record PatchAnalystRequest(string? Name, string? Email, string? Password, bool? MustChangePassword, string? Phone);
+public record PatchAnalystRequest(string? Name, string? Email, string? Password, bool? MustChangePassword, string? Phone, string? Role = null);
 
-public record LoginRequest(string Email, string Password);
+public record LoginRequest(string Email, string Password, string? TenantSlug = null);
 
 public record MeAnalystDto(
     Guid Id,
@@ -233,9 +241,18 @@ public record MeAnalystDto(
     string? AvatarDataUrl,
     bool IsMaster,
     bool MustChangePassword,
-    IReadOnlyList<string> Groups);
+    IReadOnlyList<string> Groups,
+    string TenantId = "default",
+    string Role = "Analista");
 
-public record LoginResponse(string AccessToken, int ExpiresIn, MeAnalystDto Analyst);
+public record TenantDto(
+    string Id,
+    string Name,
+    string Status,
+    string Plan,
+    DateTimeOffset? TrialEndsAt);
+
+public record LoginResponse(string AccessToken, int ExpiresIn, MeAnalystDto Analyst, TenantDto? Tenant = null);
 
 public record ProfileResponse(
     Guid Id,
@@ -245,13 +262,15 @@ public record ProfileResponse(
     string? AvatarDataUrl,
     bool IsMaster,
     bool MustChangePassword,
-    IReadOnlyList<string> Groups);
+    IReadOnlyList<string> Groups,
+    string TenantId = "default",
+    string Role = "Analista");
 
 public record PatchProfileRequest(string? Name, string? Phone, string? AvatarDataUrl);
 
-public record ForgotPasswordRequest(string Email);
+public record ForgotPasswordRequest(string Email, string? TenantSlug = null);
 
-public record ResetPasswordRequest(string Email, string Token, string NewPassword);
+public record ResetPasswordRequest(string Email, string Token, string NewPassword, string? TenantSlug = null);
 
 public record TicketCommentItemDto(
     Guid Id,
@@ -276,6 +295,70 @@ public record TicketDetailDto(
     Guid? DeviceId,
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt,
-    IReadOnlyList<TicketCommentItemDto> Comments);
+    IReadOnlyList<TicketCommentItemDto> Comments,
+    string? RequesterName = null,
+    string? RequesterEmail = null,
+    string? RequesterPhone = null,
+    string? RequesterDepartment = null,
+    string? RequesterRole = null,
+    DeviceSummaryDto? Device = null,
+    DateTimeOffset? FirstResponseAt = null,
+    DateTimeOffset? ResolvedAt = null,
+    DateTimeOffset? SlaFirstResponseDueAt = null,
+    DateTimeOffset? SlaResolutionDueAt = null,
+    bool SlaBreached = false,
+    bool SlaAtRisk = false,
+    IReadOnlyList<TicketEventDto>? Events = null);
+
+public record DeviceSummaryDto(
+    Guid Id,
+    string Hostname,
+    string Username,
+    string OperatingSystem,
+    bool IsOnline,
+    DateTimeOffset LastSeenAt);
+
+public record TicketEventDto(
+    Guid Id,
+    string Type,
+    string ActorName,
+    string? Details,
+    DateTimeOffset CreatedAt);
 
 public record CreateTicketCommentRequest(string Body, bool IsInternalOnly);
+
+
+/// <summary>Cadastro self-service: cria tenant (trial 7 dias) + admin e ja entra.</summary>
+public record SignupRequest(
+    string CompanyName,
+    string AdminName,
+    string Email,
+    string Password,
+    string? Slug = null);
+
+public record ChangePasswordRequest(string CurrentPassword, string NewPassword);
+
+/// <summary>Pede o token do solicitante por e-mail (portal sem e-mail digitado como senha).</summary>
+public record RequesterAccessRequest(string PublicCode, string Email);
+
+public record CreateServiceKeyRequest(string Name, string? Scopes = null);
+
+public record ServiceKeyDto(
+    Guid Id,
+    string Name,
+    string Prefix,
+    string Scopes,
+    DateTimeOffset? LastUsedAt,
+    DateTimeOffset? RevokedAt,
+    DateTimeOffset CreatedAt);
+
+public record PatchTenantRequest(
+    string? Name,
+    string? TimeZoneId,
+    int? BusinessStartHour,
+    int? BusinessEndHour,
+    string? BusinessDays);
+
+public record SlaPolicyDto(string Priority, int FirstResponseMinutes, int ResolutionMinutes);
+
+public record UpdateSlaPoliciesRequest(IReadOnlyList<SlaPolicyDto> Policies);

@@ -20,8 +20,9 @@ public static class ClientPublicCodeHelper
             var code = new string(Enumerable.Range(0, 10)
                 .Select(_ => Chars[RandomNumberGenerator.GetInt32(Chars.Length)])
                 .ToArray());
-            var taken = await db.Clients.AnyAsync(
-                c => c.TenantId == tenantId && c.PublicCode == code, ct);
+            // Unico global: o codigo resolve o tenant no portal/agente.
+            var taken = await db.Clients.IgnoreQueryFilters().AnyAsync(
+                c => c.PublicCode == code, ct);
             if (!taken)
                 return code;
         }
@@ -31,7 +32,7 @@ public static class ClientPublicCodeHelper
 
     public static async Task BackfillMissingCodesAsync(VisoHelpDbContext db, CancellationToken ct = default)
     {
-        var need = await db.Clients
+        var need = await db.Clients.IgnoreQueryFilters()
             .Where(c => c.PublicCode == null || c.PublicCode == "")
             .ToListAsync(ct);
         foreach (var c in need)

@@ -11,6 +11,8 @@ public static class MasterAnalystBootstrap
         ILogger logger,
         CancellationToken ct = default)
     {
+        await EnsureDefaultTenantAsync(db, ct);
+
         var section = configuration.GetSection("MasterAnalyst");
         var emailRaw = section["Email"]?.Trim() ?? "";
         var emailNorm = emailRaw.ToLowerInvariant();
@@ -42,6 +44,7 @@ public static class MasterAnalystBootstrap
                 PasswordHash = hash,
                 MustChangePassword = false,
                 IsMaster = true,
+                Role = AnalystRoles.Admin,
                 CreatedAt = now,
                 UpdatedAt = now
             };
@@ -96,9 +99,32 @@ public static class MasterAnalystBootstrap
             .FirstAsync(a => a.Email.ToLower() == emailNorm, ct);
         if (analyst.AnalystTeams.All(x => x.TeamId != team.Id))
         {
-            db.AnalystTeams.Add(new AnalystTeam { AnalystId = analyst.Id, TeamId = team.Id });
+            db.AnalystTeams.Add(new AnalystTeam { TenantId = analyst.TenantId, AnalystId = analyst.Id, TeamId = team.Id });
             await db.SaveChangesAsync(ct);
             logger.LogInformation("Master vinculado ao grupo {Team}", teamName);
+        }
+    }
+
+    /// <summary>Tenant legado "default" + politicas de SLA padrao (idempotente).</summary>
+    public static async Task EnsureDefaultTenantAsync(VisoHelpDbContext db, CancellationToken ct = default)
+    {
+        if (!await db.Tenants.AnyAsync(t => t.Id == Tenant.DefaultId, ct))
+        {
+            db.Tenants.Add(new Tenant
+            {
+                Id = Tenant.DefaultId,
+                Name = "SYSMATH",
+                Status = "active",
+                Plan = "internal",
+                CreatedAt = DateTimeOffset.UtcNow,
+                UpdatedAt = DateTimeOffset.UtcNow
+            });
+            await db.SaveChangesAsync(ct);
+        }
+        if (!await db.SlaPolicies.AnyAsync(p => p.TenantId == Tenant.DefaultId, ct))
+        {
+            db.SlaPolicies.AddRange(SlaPolicy.DefaultsFor(Tenant.DefaultId));
+            await db.SaveChangesAsync(ct);
         }
     }
 }
