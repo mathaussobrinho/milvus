@@ -1,11 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { getApiBase } from "@/lib/api-base";
+import { getStoredTenantSlug } from "@/lib/auth-token";
 
 export default function EsqueciSenhaPage() {
   const [email, setEmail] = useState("");
+  const [tenantSlug, setTenantSlug] = useState("");
+
+  useEffect(() => {
+    setTenantSlug(getStoredTenantSlug());
+  }, []);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -17,7 +23,10 @@ export default function EsqueciSenhaPage() {
       const res = await fetch(`${getApiBase()}/api/v1/auth/forgot-password`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email }),
+        body: JSON.stringify({
+          email: email.trim(),
+          ...(tenantSlug.trim() ? { tenantSlug: tenantSlug.trim() } : {}),
+        }),
       });
       const data = (await res.json().catch(() => null)) as {
         message?: string;
@@ -54,6 +63,19 @@ export default function EsqueciSenhaPage() {
             className="mt-1 min-h-10 w-full rounded-lg border border-border bg-background px-3 py-2.5 text-sm text-foreground outline-none ring-primary focus:border-primary focus:ring-1"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
+          />
+        </div>
+        <div>
+          <label className="text-xs font-medium text-foreground/80" htmlFor="tenant-slug">
+            Identificador da empresa (se o e-mail estiver em mais de uma)
+          </label>
+          <input
+            id="tenant-slug"
+            autoComplete="organization"
+            placeholder="ex.: minha-empresa"
+            className="mt-1 min-h-10 w-full rounded-lg border border-border bg-background px-3 py-2.5 text-sm text-foreground outline-none ring-primary focus:border-primary focus:ring-1"
+            value={tenantSlug}
+            onChange={(e) => setTenantSlug(e.target.value)}
           />
         </div>
         <button

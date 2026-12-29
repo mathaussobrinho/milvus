@@ -2,9 +2,13 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { getApiBase } from "@/lib/api-base";
-import { persistAuthToken } from "@/lib/auth-token";
+import {
+  getStoredTenantSlug,
+  persistAuthToken,
+  persistTenantSlug,
+} from "@/lib/auth-token";
 
 type LoginResponse = {
   accessToken: string;
@@ -14,7 +18,10 @@ type LoginResponse = {
     name: string;
     email: string;
     mustChangePassword: boolean;
+    tenantId?: string;
+    role?: string;
   };
+  tenant?: { id: string; name: string; trialEndsAt: string | null } | null;
 };
 
 export function LoginForm() {
@@ -24,8 +31,21 @@ export function LoginForm() {
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  // Slug só é exigido quando o e-mail existe em mais de uma empresa (409).
+  const [tenantSlug, setTenantSlug] = useState("");
+  const [needsTenantSlug, setNeedsTenantSlug] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const fromUrl = searchParams.get("tenant")?.trim();
+    if (fromUrl) {
+      setTenantSlug(fromUrl);
+      setNeedsTenantSlug(true);
+    } else {
+      setTenantSlug(getStoredTenantSlug());
+    }
+  }, [searchParams]);
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -35,14 +55,35 @@ export function LoginForm() {
       const res = await fetch(`${getApiBase()}/api/v1/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({
+          email: email.trim(),
+          password,
+          ...(tenantSlug.trim() ? { tenantSlug: tenantSlug.trim() } : {}),
+        }),
       });
       if (!res.ok) {
-        setError("E-mail ou senha inválidos.");
+        const j = (await res.json().catch(() => null)) as {
+          error?: string;
+        } | null;
+        if (res.status === 409) {
+          // E-mail em mais de uma empresa: pede o slug e tenta de novo.
+          setNeedsTenantSlug(true);
+          setError(
+            j?.error ??
+              "Este e-mail existe em mais de uma empresa. Informe o identificador da empresa.",
+          );
+        } else if (res.status === 403) {
+          setError(j?.error ?? "Empresa suspensa. Fale com o suporte.");
+        } else if (res.status === 429) {
+          setError("Muitas tentativas em pouco tempo. Aguarde e tente de novo.");
+        } else {
+          setError("E-mail ou senha inválidos.");
+        }
         return;
       }
       const data = (await res.json()) as LoginResponse;
       persistAuthToken(data.accessToken, data.expiresIn);
+      persistTenantSlug(data.tenant?.id ?? data.analyst.tenantId);
       router.push(nextPath.startsWith("/") ? nextPath : "/dashboard");
       router.refresh();
     } catch {
@@ -88,6 +129,29 @@ export function LoginForm() {
             onChange={(e) => setPassword(e.target.value)}
           />
         </div>
+        {needsTenantSlug ? (
+          <div>
+            <label
+              className="text-xs font-medium text-foreground/80"
+              htmlFor="tenant-slug"
+            >
+              Identificador da empresa
+            </label>
+            <input
+              id="tenant-slug"
+              autoComplete="organization"
+              required
+              placeholder="ex.: minha-empresa"
+              className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2.5 text-sm text-foreground outline-none ring-primary focus:border-primary focus:ring-1"
+              value={tenantSlug}
+              onChange={(e) => setTenantSlug(e.target.value)}
+            />
+            <p className="mt-1 text-xs text-muted">
+              É o identificador criado no cadastro da empresa (veio no e-mail
+              de boas-vindas).
+            </p>
+          </div>
+        ) : null}
         {error ? (
           <p className="text-sm text-danger" role="alert">
             {error}

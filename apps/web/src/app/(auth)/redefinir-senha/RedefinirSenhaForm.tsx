@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { getApiBase } from "@/lib/api-base";
 import { showToast } from "@/lib/toast";
+import { MIN_PASSWORD_LENGTH } from "@/lib/signup";
 
 export function RedefinirSenhaForm() {
   const router = useRouter();
@@ -12,12 +13,18 @@ export function RedefinirSenhaForm() {
   const [email, setEmail] = useState("");
   const [token, setToken] = useState("");
   const [newPassword, setNewPassword] = useState("");
+  const [tenantSlug, setTenantSlug] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
+    // Link do e-mail do backend: ?email=...&tenant=<slug>&token=...
     const t = searchParams.get("token");
     if (t) setToken(t);
+    const e = searchParams.get("email");
+    if (e) setEmail(e);
+    const tenant = searchParams.get("tenant");
+    if (tenant) setTenantSlug(tenant);
   }, [searchParams]);
 
   async function onSubmit(e: React.FormEvent) {
@@ -29,9 +36,10 @@ export function RedefinirSenhaForm() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          email,
-          token,
+          email: email.trim(),
+          token: token.trim(),
           newPassword,
+          ...(tenantSlug.trim() ? { tenantSlug: tenantSlug.trim() } : {}),
         }),
       });
       if (!res.ok) {
@@ -101,10 +109,23 @@ export function RedefinirSenhaForm() {
             id="np"
             type="password"
             required
-            minLength={6}
+            minLength={MIN_PASSWORD_LENGTH}
             className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2.5 text-sm text-foreground outline-none ring-primary focus:border-primary focus:ring-1"
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}
+          />
+        </div>
+        <div>
+          <label className="text-xs font-medium text-foreground/80" htmlFor="tenant-slug">
+            Identificador da empresa (se o e-mail estiver em mais de uma)
+          </label>
+          <input
+            id="tenant-slug"
+            autoComplete="organization"
+            placeholder="ex.: minha-empresa"
+            className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2.5 text-sm text-foreground outline-none ring-primary focus:border-primary focus:ring-1"
+            value={tenantSlug}
+            onChange={(e) => setTenantSlug(e.target.value)}
           />
         </div>
         {error ? (

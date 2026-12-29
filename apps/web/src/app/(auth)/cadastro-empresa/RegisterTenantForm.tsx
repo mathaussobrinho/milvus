@@ -3,9 +3,9 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { Building2, CheckCircle2 } from "lucide-react";
-import { persistAuthToken } from "@/lib/auth-token";
-import { registerTenant } from "@/lib/register-tenant";
+import { Building2 } from "lucide-react";
+import { persistAuthToken, persistTenantSlug } from "@/lib/auth-token";
+import { MIN_PASSWORD_LENGTH, signupTenant } from "@/lib/signup";
 
 const inputClass =
   "mt-1 min-h-10 w-full rounded-lg border border-border bg-background px-3 py-2.5 text-sm text-foreground outline-none ring-primary focus:border-primary focus:ring-1";
@@ -18,18 +18,18 @@ export function RegisterTenantForm() {
   const [adminEmail, setAdminEmail] = useState("");
   const [adminPassword, setAdminPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [slug, setSlug] = useState("");
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState<{ trialEndsAt: string | null } | null>(
-    null,
-  );
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    if (adminPassword.length < 8) {
-      setError("A senha precisa ter pelo menos 8 caracteres.");
+    if (adminPassword.trim().length < MIN_PASSWORD_LENGTH) {
+      setError(
+        `A senha precisa ter pelo menos ${MIN_PASSWORD_LENGTH} caracteres.`,
+      );
       return;
     }
     if (adminPassword !== confirmPassword) {
@@ -42,51 +42,32 @@ export function RegisterTenantForm() {
     }
     setBusy(true);
     try {
-      const result = await registerTenant({
+      const result = await signupTenant({
         companyName: companyName.trim(),
         adminName: adminName.trim(),
-        adminEmail: adminEmail.trim(),
-        adminPassword,
-        acceptedTerms,
+        email: adminEmail.trim(),
+        password: adminPassword,
+        slug: slug.trim() || undefined,
       });
       if (!result.ok) {
-        setError(result.message);
+        setError(
+          result.slugConflict
+            ? `${result.message} Ajuste o identificador da empresa abaixo e tente de novo.`
+            : result.message,
+        );
+        if (result.slugConflict) {
+          document.getElementById("company-slug")?.focus();
+        }
         return;
       }
-      if (result.accessToken) {
-        persistAuthToken(result.accessToken, result.expiresIn ?? 12 * 3600);
-        router.push("/dashboard");
-        router.refresh();
-        return;
-      }
-      setDone({ trialEndsAt: result.trialEndsAt });
+      // Signup já devolve o token (LoginResponse): entra direto.
+      persistAuthToken(result.accessToken, result.expiresIn);
+      persistTenantSlug(result.tenantSlug);
+      router.push("/dashboard");
+      router.refresh();
     } finally {
       setBusy(false);
     }
-  }
-
-  if (done) {
-    return (
-      <div className="rounded-2xl border border-border bg-surface p-8 text-center shadow-xl">
-        <CheckCircle2 className="mx-auto h-10 w-10 text-success" aria-hidden />
-        <h1 className="mt-3 text-xl font-semibold text-foreground">
-          Conta criada
-        </h1>
-        <p className="mt-2 text-sm text-muted">
-          Sua empresa já pode usar o VisoHelp
-          {done.trialEndsAt
-            ? ` — teste grátis até ${new Date(done.trialEndsAt).toLocaleDateString("pt-BR")}`
-            : " em teste grátis"}
-          . Entre com o e-mail e a senha que você acabou de cadastrar.
-        </p>
-        <Link
-          href="/login"
-          className="mt-6 inline-flex min-h-10 items-center justify-center rounded-lg bg-primary px-5 py-2.5 text-sm font-semibold text-on-primary hover:bg-primary-hover"
-        >
-          Entrar
-        </Link>
-      </div>
-    );
   }
 
   return (
@@ -115,6 +96,25 @@ export function RegisterTenantForm() {
             value={companyName}
             onChange={(e) => setCompanyName(e.target.value)}
           />
+        </div>
+        <div>
+          <label className={labelClass} htmlFor="company-slug">
+            Identificador da empresa (opcional)
+          </label>
+          <input
+            id="company-slug"
+            autoComplete="off"
+            maxLength={60}
+            placeholder="ex.: minha-empresa"
+            className={inputClass}
+            value={slug}
+            onChange={(e) => setSlug(e.target.value)}
+          />
+          <p className="mt-1 text-xs text-muted">
+            Usado para identificar sua empresa no login quando o mesmo e-mail
+            existe em mais de uma. Se deixar em branco, criamos a partir do
+            nome da empresa.
+          </p>
         </div>
         <div>
           <label className={labelClass} htmlFor="admin-name">
@@ -152,13 +152,15 @@ export function RegisterTenantForm() {
               id="admin-password"
               type="password"
               required
-              minLength={8}
+              minLength={MIN_PASSWORD_LENGTH}
               autoComplete="new-password"
               className={inputClass}
               value={adminPassword}
               onChange={(e) => setAdminPassword(e.target.value)}
             />
-            <p className="mt-1 text-xs text-muted">Mínimo de 8 caracteres.</p>
+            <p className="mt-1 text-xs text-muted">
+              Mínimo de {MIN_PASSWORD_LENGTH} caracteres.
+            </p>
           </div>
           <div>
             <label className={labelClass} htmlFor="confirm-password">
