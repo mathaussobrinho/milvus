@@ -8,7 +8,7 @@ export default function PerfilPage() {
         title="Perfil"
         subtitle="Seus dados e grupos vinculados no VisoHelp."
       />
-      <div className="flex-1 p-6">
+      <div className="flex-1 p-4 sm:p-6">
         <PerfilForm />
       </div>
     </>

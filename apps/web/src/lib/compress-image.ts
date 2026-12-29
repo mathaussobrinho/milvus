@@ -31,7 +31,7 @@ async function loadImageSource(file: File): Promise<DisposableSource> {
       };
       el.onerror = () => {
         URL.revokeObjectURL(url);
-        reject(new Error("Nao foi possivel abrir a imagem."));
+        reject(new Error("Não foi possível abrir a imagem."));
       };
       el.src = url;
     });
@@ -53,7 +53,7 @@ export async function compressImageFileToDataUrl(
   maxBytes: number = AVATAR_MAX_BYTES
 ): Promise<string> {
   if (!file.type.startsWith("image/")) {
-    throw new Error("Arquivo nao e uma imagem.");
+    throw new Error("Arquivo não e uma imagem.");
   }
 
   const src = await loadImageSource(file);
@@ -61,7 +61,7 @@ export async function compressImageFileToDataUrl(
     const canvas = document.createElement("canvas");
     const ctx = canvas.getContext("2d");
     if (!ctx) {
-      throw new Error("Navegador nao suporta processamento de imagem.");
+      throw new Error("Navegador não suporta processamento de imagem.");
     }
 
     const { w: ow, h: oh } = src;
@@ -109,11 +109,11 @@ export async function compressImageFileToDataUrl(
         if (last) {
           return blobToDataUrl(last);
         }
-        throw new Error("Nao foi possivel reduzir a imagem o suficiente.");
+        throw new Error("Não foi possível reduzir a imagem o suficiente.");
       }
     }
 
-    throw new Error("Nao foi possivel reduzir a imagem o suficiente.");
+    throw new Error("Não foi possível reduzir a imagem o suficiente.");
   } finally {
     src.dispose();
   }

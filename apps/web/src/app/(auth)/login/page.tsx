@@ -6,7 +6,7 @@ export default function LoginPage() {
     <Suspense
       fallback={
         <div className="rounded-2xl border border-border bg-surface p-8 text-center text-sm text-muted">
-          Carregando...
+          Carregando…
         </div>
       }
     >

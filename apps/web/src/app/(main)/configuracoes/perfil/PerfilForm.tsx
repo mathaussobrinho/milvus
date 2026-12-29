@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { RefreshCw } from "lucide-react";
+import { ErrorState, LoadingSkeleton } from "@/components/ui/States";
 import { apiFetch } from "@/lib/client-api";
 import { AVATAR_MAX_BYTES, compressImageFileToDataUrl } from "@/lib/compress-image";
 import { showToast } from "@/lib/toast";
@@ -27,31 +29,30 @@ export function PerfilForm() {
   const [avatarPending, setAvatarPending] = useState<string | null>(null);
   const [avatarCompressing, setAvatarCompressing] = useState(false);
 
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await apiFetch("/api/v1/account/profile");
-        if (!res.ok) {
-          if (!cancelled) setLoadError("Nao foi possivel carregar o perfil. Faca login novamente.");
-          return;
-        }
-        const data = (await res.json()) as Profile;
-        if (cancelled) return;
-        setProfile(data);
-        setName(data.name);
-        setPhone(data.phone ?? "");
-        setAvatarPreview(data.avatarDataUrl);
-        setAvatarPending(null);
-        setLoadError(null);
-      } catch {
-        if (!cancelled) setLoadError("Falha de rede.");
+  const load = useCallback(async () => {
+    setLoadError(null);
+    try {
+      const res = await apiFetch("/api/v1/account/profile");
+      if (!res.ok) {
+        setLoadError("Não foi possível carregar o perfil. Faça login novamente.");
+        return;
       }
-    })();
-    return () => {
-      cancelled = true;
-    };
+      const data = (await res.json()) as Profile;
+      setProfile(data);
+      setName(data.name);
+      setPhone(data.phone ?? "");
+      setAvatarPreview(data.avatarDataUrl);
+      setAvatarPending(null);
+    } catch {
+      setLoadError(
+        "Não foi possível conectar. Confira sua conexão e tente de novo.",
+      );
+    }
   }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
 
   async function onSave(e: React.FormEvent) {
     e.preventDefault();
@@ -74,7 +75,7 @@ export function PerfilForm() {
       });
       if (!res.ok) {
         const j = (await res.json().catch(() => null)) as { error?: string } | null;
-        const message = j?.error ?? "Nao foi possivel salvar.";
+        const message = j?.error ?? "Não foi possível salvar.";
         setSaveError(message);
         showToast({
           title: "Erro ao salvar perfil",
@@ -93,14 +94,14 @@ export function PerfilForm() {
       window.dispatchEvent(new Event("visohelp-profile-changed"));
       showToast({
         title: "Perfil salvo",
-        description: "As alteracoes foram gravadas com sucesso.",
+        description: "As alterações foram gravadas com sucesso.",
         variant: "success",
       });
     } catch {
-      setSaveError("Falha de rede.");
+      setSaveError("Não foi possível conectar. Confira sua conexão e tente de novo.");
       showToast({
         title: "Erro ao salvar perfil",
-        description: "Falha de rede.",
+        description: "Não foi possível conectar. Confira sua conexão e tente de novo.",
         variant: "error",
       });
     } finally {
@@ -109,11 +110,25 @@ export function PerfilForm() {
   }
 
   if (loadError) {
-    return <p className="text-sm text-red-400">{loadError}</p>;
+    return (
+      <ErrorState
+        title={loadError}
+        action={
+          <button
+            type="button"
+            onClick={() => void load()}
+            className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-on-primary hover:bg-primary-hover"
+          >
+            <RefreshCw className="h-4 w-4" aria-hidden />
+            Tentar de novo
+          </button>
+        }
+      />
+    );
   }
 
   if (!profile) {
-    return <p className="text-sm text-muted">Carregando perfil...</p>;
+    return <LoadingSkeleton rows={4} />;
   }
 
   return (
@@ -121,7 +136,7 @@ export function PerfilForm() {
       <section className="rounded-xl border border-border bg-surface p-6 shadow-sm">
         <h2 className="text-base font-semibold text-foreground">Dados pessoais</h2>
         <p className="mt-1 text-sm text-muted">
-          O e-mail e o login nao podem ser alterados aqui; fale com um administrador se precisar
+          O e-mail de acesso não pode ser alterado aqui; fale com um administrador se precisar
           mudar o e-mail.
         </p>
 
@@ -194,8 +209,8 @@ export function PerfilForm() {
               </div>
             </div>
             <p className="mt-1 text-xs text-muted">
-              JPEG, PNG, WebP ou GIF. A foto e ajustada automaticamente para no maximo ~450 KB (JPEG).
-              Aparece na barra lateral; salve com &quot;Salvar alteracoes&quot;.
+              JPEG, PNG, WebP ou GIF. A foto e ajustada automaticamente para no máximo ~450 KB (JPEG).
+              Aparece na barra lateral; salve com &quot;Salvar alterações&quot;.
             </p>
           </div>
           <div>
@@ -230,16 +245,16 @@ export function PerfilForm() {
             />
           </div>
           {saveError ? (
-            <p className="text-sm text-red-400" role="alert">
+            <p className="text-sm text-danger" role="alert">
               {saveError}
             </p>
           ) : null}
           <button
             type="submit"
             disabled={busy || avatarCompressing}
-            className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-white hover:bg-primary/90 disabled:opacity-50"
+            className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-on-primary hover:bg-primary/90 disabled:opacity-50"
           >
-            {busy ? "Salvando..." : "Salvar alteracoes"}
+            {busy ? "Salvando…" : "Salvar alterações"}
           </button>
         </form>
       </section>
@@ -265,13 +280,13 @@ export function PerfilForm() {
           </ul>
         )}
         {profile.isMaster ? (
-          <p className="mt-4 text-xs text-amber-700 dark:text-amber-400">
-            Conta master: privilegios administrativos completos na plataforma.
+          <p className="mt-4 text-xs text-warning text-warning">
+            Conta administradora: acesso completo à plataforma.
           </p>
         ) : null}
         {profile.mustChangePassword ? (
-          <p className="mt-2 text-xs text-red-600 dark:text-red-400">
-            Voce precisara alterar a senha no proximo acesso (definido pelo administrador).
+          <p className="mt-2 text-xs text-danger text-danger">
+            Você precisara alterar a senha no próximo acesso (definido pelo administrador).
           </p>
         ) : null}
       </section>

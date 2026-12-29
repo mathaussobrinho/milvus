@@ -14,7 +14,7 @@ export default async function ClienteDetalhePage({ params }: PageProps) {
   }
 
   return (
-    <div className="p-6">
+    <div className="p-4 sm:p-6">
       <nav className="mb-4 text-sm text-muted">
         <Link href="/cadastros/clientes" className="text-primary hover:underline">
           Clientes

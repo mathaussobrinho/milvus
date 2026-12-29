@@ -3,6 +3,7 @@
 import { TicketStatusSelect } from "@/components/tickets/TicketStatusSelect";
 import type { TicketRow } from "./ticketLabels";
 import { priorityLabel, statusLabel } from "./ticketLabels";
+import { SlaBadge } from "./SlaBadge";
 
 function shortId(id: string) {
   return id.slice(0, 8).toUpperCase();
@@ -26,9 +27,9 @@ export function TicketsList({ tickets, onTicketOpen }: Props) {
         <thead className="border-b border-border bg-background uppercase tracking-wide text-muted">
           <tr>
             <th className="whitespace-nowrap px-3 py-2 font-medium">ID</th>
-            <th className="min-w-[200px] px-3 py-2 font-medium">Titulo</th>
+            <th className="min-w-[200px] px-3 py-2 font-medium">Título</th>
             <th className="min-w-[120px] px-3 py-2 font-medium">Cliente</th>
-            <th className="min-w-[100px] px-3 py-2 font-medium">Responsavel</th>
+            <th className="min-w-[100px] px-3 py-2 font-medium">Analista</th>
             <th className="whitespace-nowrap px-3 py-2 font-medium">Prioridade</th>
             <th className="whitespace-nowrap px-3 py-2 font-medium">Status</th>
             <th className="whitespace-nowrap px-3 py-2 font-medium">Criado</th>
@@ -39,33 +40,44 @@ export function TicketsList({ tickets, onTicketOpen }: Props) {
           {tickets.map((t) => (
             <tr
               key={t.id}
-              className="cursor-pointer hover:bg-background/80"
+              className="cursor-pointer hover:bg-background/80 focus-visible:bg-background focus-visible:outline-2 focus-visible:outline-primary"
               onClick={() => onTicketOpen?.(t)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  onTicketOpen?.(t);
+                }
+              }}
+              tabIndex={onTicketOpen ? 0 : undefined}
+              aria-label={`Abrir chamado ${t.title}`}
             >
-              <td className="whitespace-nowrap px-3 py-2 font-mono text-[11px] text-muted">
+              <td className="whitespace-nowrap px-3 py-2 font-mono text-xs text-muted">
                 #{shortId(t.id)}
               </td>
               <td className="px-3 py-2">
                 <p className="max-w-md truncate text-sm font-medium">{t.title}</p>
                 {t.description ? (
-                  <p className="mt-0.5 line-clamp-1 text-[11px] text-muted">
+                  <p className="mt-0.5 line-clamp-1 text-xs text-muted">
                     {t.description}
                   </p>
                 ) : null}
+                <span className="mt-1 flex">
+                  <SlaBadge ticket={t} />
+                </span>
               </td>
               <td className="max-w-[160px] px-3 py-2 text-muted">
-                <span className="line-clamp-2 text-[11px]">
+                <span className="line-clamp-2 text-xs">
                   {t.clientName ?? "—"}
                 </span>
               </td>
               <td className="max-w-[140px] px-3 py-2 text-muted">
-                <span className="line-clamp-2 text-[11px]">
+                <span className="line-clamp-2 text-xs">
                   {t.assigneeName ?? "—"}
                 </span>
               </td>
               <td className="whitespace-nowrap px-3 py-2">
                 <span
-                  className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold ${priorityBadgeClass(t.priority)}`}
+                  className={`inline-flex rounded-full px-2 py-0.5 text-xs font-semibold ${priorityBadgeClass(t.priority)}`}
                 >
                   {priorityLabel[t.priority] ?? t.priority}
                 </span>

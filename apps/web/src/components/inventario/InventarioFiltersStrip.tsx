@@ -1,5 +1,7 @@
 "use client";
 
+import { ChevronDown, ChevronUp, Search } from "lucide-react";
+
 import { useEffect, useMemo, useRef, useState } from "react";
 
 type ClientOpt = { id: string; name: string };
@@ -18,23 +20,6 @@ type Props = {
   hasActiveFilters: boolean;
 };
 
-function SearchIcon({ className }: { className?: string }) {
-  return (
-    <svg
-      className={className}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden
-    >
-      <circle cx="11" cy="11" r="8" />
-      <path d="m21 21-4.3-4.3" />
-    </svg>
-  );
-}
 
 export function InventarioFiltersStrip({
   clients,
@@ -59,9 +44,6 @@ export function InventarioFiltersStrip({
     return () => document.removeEventListener("mousedown", onDocDown);
   }, []);
 
-  useEffect(() => {
-    if (open !== "client") setClientSearch("");
-  }, [open]);
 
   const sortedClients = useMemo(
     () => [...clients].sort((a, b) => a.name.localeCompare(b.name, "pt-BR")),
@@ -89,16 +71,17 @@ export function InventarioFiltersStrip({
         : "Conectividade";
 
   const triggerClass =
-    "flex shrink-0 items-center gap-1 rounded-md px-2 py-2 text-xs font-medium text-foreground transition-colors hover:bg-background";
+    "flex min-h-10 shrink-0 items-center gap-1 rounded-md px-2.5 py-2 text-sm font-medium text-foreground transition-colors hover:bg-background";
 
   const itemClass = (active: boolean) =>
-    `block w-full px-3 py-2 text-left text-sm ${
+    `block min-h-10 w-full px-3 py-2 text-left text-sm ${
       active
         ? "bg-primary/10 font-medium text-primary"
         : "text-foreground/90 hover:bg-background"
     }`;
 
   function toggle(next: Exclude<DropdownId, null>) {
+    setClientSearch("");
     setOpen((o) => (o === next ? null : next));
   }
 
@@ -110,13 +93,14 @@ export function InventarioFiltersStrip({
   return (
     <div ref={barRef} className="relative mb-4">
       <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-surface px-3 py-2 shadow-sm">
-        <div className="flex h-8 w-38 max-w-[min(100%,11rem)] shrink-0 items-center gap-1.5 rounded-full border border-border bg-background px-2.5 py-0.5 sm:w-44">
-          <SearchIcon className="size-3.5 shrink-0 text-muted" />
+        <div className="flex min-h-10 w-38 max-w-[min(100%,11rem)] shrink-0 items-center gap-1.5 rounded-full border border-border bg-background px-2.5 py-0.5 sm:w-44">
+          <Search className="h-4 w-4 shrink-0 text-muted" aria-hidden />
           <input
             type="search"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="Buscar"
+            aria-label="Buscar"
             className="min-w-0 w-full bg-transparent text-xs text-foreground placeholder:text-muted outline-none"
             autoComplete="off"
           />
@@ -134,7 +118,7 @@ export function InventarioFiltersStrip({
                 {clientLabel}
               </span>
               <span className="text-primary" aria-hidden>
-                {open === "client" ? "▲" : "▼"}
+                {open === "client" ? <ChevronUp className="h-4 w-4" aria-hidden /> : <ChevronDown className="h-4 w-4" aria-hidden />}
               </span>
             </button>
             {open === "client" ? (
@@ -145,6 +129,7 @@ export function InventarioFiltersStrip({
                     value={clientSearch}
                     onChange={(e) => setClientSearch(e.target.value)}
                     placeholder="Pesquisar"
+                      aria-label="Pesquisar na lista"
                     className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm outline-none focus:border-primary focus:ring-1 focus:ring-primary"
                     autoFocus
                   />
@@ -186,7 +171,7 @@ export function InventarioFiltersStrip({
                 {onlineLabel}
               </span>
               <span className="text-primary" aria-hidden>
-                {open === "online" ? "▲" : "▼"}
+                {open === "online" ? <ChevronUp className="h-4 w-4" aria-hidden /> : <ChevronDown className="h-4 w-4" aria-hidden />}
               </span>
             </button>
             {open === "online" ? (

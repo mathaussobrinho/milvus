@@ -15,8 +15,17 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "VisoHelp",
-  description: "Service Desk e Inventario de TI",
+  metadataBase: process.env.NEXT_PUBLIC_SITE_URL
+    ? new URL(process.env.NEXT_PUBLIC_SITE_URL)
+    : undefined,
+  title: "VisoHelp — Service Desk",
+  description: "Chamados, inventário e portal do cliente para equipes de TI.",
+  icons: { icon: "/favicon.svg" },
+  openGraph: {
+    title: "VisoHelp — Service Desk",
+    description: "Chamados, inventário e portal do cliente para equipes de TI.",
+    images: ["/og.svg"],
+  },
 };
 
 const themeInitScript = `
@@ -25,6 +34,8 @@ const themeInitScript = `
     var s = localStorage.getItem('visohelp-theme');
     if (s === 'dark') document.documentElement.classList.add('dark');
     else if (s === 'light') document.documentElement.classList.remove('dark');
+    else if (window.matchMedia('(prefers-color-scheme: dark)').matches)
+      document.documentElement.classList.add('dark');
   } catch (e) {}
 })();
 `;

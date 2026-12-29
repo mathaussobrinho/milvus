@@ -9,7 +9,7 @@ export default function ConfiguracoesLayout({
     <>
       <AppHeader
         title="Configurações"
-        subtitle="Preferências, integrações e automações."
+        subtitle="Seu perfil e o agente Windows."
       />
       <div className="flex-1">{children}</div>
     </>

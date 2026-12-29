@@ -1,6 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { KeyRound, RefreshCw, Trash2, X } from "lucide-react";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { MaskedSecret } from "@/components/ui/MaskedSecret";
+import { ErrorState, LoadingSkeleton } from "@/components/ui/States";
+import { useModalA11y } from "@/components/ui/useModalA11y";
 import {
   formatAntivirusSummary,
   formatHardwareSummaryLine,
@@ -51,36 +56,38 @@ export function DeviceDetailModal({ deviceId, clients, onClose, onSaved }: Props
   const [hostname, setHostname] = useState("");
   const [username, setUsername] = useState("");
   const [clientId, setClientId] = useState<string>("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmRotate, setConfirmRotate] = useState(false);
+  const [rotating, setRotating] = useState(false);
+  const [rotatedKey, setRotatedKey] = useState<string | null>(null);
+  const dialogRef = useModalA11y<HTMLDivElement>(true, onClose);
 
   const clientLinkedByAgent = Boolean(detail?.clientId);
 
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      setLoading(true);
-      try {
-        const res = await apiFetch(`/api/v1/devices/${deviceId}`);
-        if (!res.ok) {
-          if (!cancelled) setDetail(null);
-          return;
-        }
-        const d = (await res.json()) as DeviceDetail;
-        if (cancelled) return;
-        setDetail(d);
-        setClientName(d.clientName);
-        setHostname(d.hostname);
-        setUsername(d.username);
-        setClientId(d.clientId ?? "");
-      } catch {
-        if (!cancelled) setDetail(null);
-      } finally {
-        if (!cancelled) setLoading(false);
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await apiFetch(`/api/v1/devices/${deviceId}`);
+      if (!res.ok) {
+        setDetail(null);
+        return;
       }
-    })();
-    return () => {
-      cancelled = true;
-    };
+      const d = (await res.json()) as DeviceDetail;
+      setDetail(d);
+      setClientName(d.clientName);
+      setHostname(d.hostname);
+      setUsername(d.username);
+      setClientId(d.clientId ?? "");
+    } catch {
+      setDetail(null);
+    } finally {
+      setLoading(false);
+    }
   }, [deviceId]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
 
   async function onSave(e: React.FormEvent) {
     e.preventDefault();
@@ -105,7 +112,7 @@ export function DeviceDetailModal({ deviceId, clients, onClose, onSaved }: Props
       if (!res.ok) {
         const j = (await res.json().catch(() => null)) as { error?: string } | null;
         showToast({
-          title: j?.error ?? "Nao foi possivel salvar.",
+          title: j?.error ?? "Não foi possível salvar.",
           variant: "error",
         });
         return;
@@ -114,37 +121,67 @@ export function DeviceDetailModal({ deviceId, clients, onClose, onSaved }: Props
       onSaved();
       onClose();
     } catch {
-      showToast({ title: "Falha de rede.", variant: "error" });
+      showToast({ title: "Não foi possível conectar. Confira sua conexão e tente de novo.", variant: "error" });
     } finally {
       setSaving(false);
     }
   }
 
   async function onDelete() {
-    if (
-      !window.confirm(
-        "Excluir este dispositivo do inventario? Chamados antigos mantem-se, mas deixam de referir esta maquina.",
-      )
-    )
-      return;
     setDeleting(true);
     try {
       const res = await apiFetch(`/api/v1/devices/${deviceId}`, { method: "DELETE" });
       if (!res.ok) {
         const j = (await res.json().catch(() => null)) as { error?: string } | null;
         showToast({
-          title: j?.error ?? "Nao foi possivel excluir.",
+          title: j?.error ?? "Não foi possível excluir.",
           variant: "error",
         });
         return;
       }
-      showToast({ title: "Dispositivo excluido.", variant: "success" });
+      showToast({ title: "Dispositivo excluído.", variant: "success" });
+      setConfirmDelete(false);
       onSaved();
       onClose();
     } catch {
-      showToast({ title: "Falha de rede.", variant: "error" });
+      showToast({ title: "Não foi possível conectar. Confira sua conexão e tente de novo.", variant: "error" });
     } finally {
       setDeleting(false);
+    }
+  }
+
+  async function onRotateAgentKey() {
+    setRotating(true);
+    try {
+      const res = await apiFetch(`/api/v1/devices/${deviceId}/rotate-agent-key`, {
+        method: "POST",
+      });
+      if (!res.ok) {
+        const j = (await res.json().catch(() => null)) as {
+          error?: string;
+        } | null;
+        showToast({
+          title:
+            j?.error ??
+            (res.status === 403
+              ? "Só um Admin pode rotacionar a chave do agente."
+              : "Não foi possível rotacionar a chave."),
+          variant: "error",
+        });
+        return;
+      }
+      const data = (await res.json()) as { agentKey: string };
+      setRotatedKey(data.agentKey);
+      setConfirmRotate(false);
+      showToast({
+        title: "Chave rotacionada. Copie a nova chave agora: ela não aparece de novo.",
+        variant: "success",
+      });
+      void load();
+    } catch {
+      showToast({ title: "Não foi possível conectar. Confira sua conexão e tente de novo.", variant: "error" });
+    } finally {
+      setRotating(false);
     }
   }
 
@@ -154,29 +191,43 @@ export function DeviceDetailModal({ deviceId, clients, onClose, onSaved }: Props
 
   return (
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4"
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-foreground/40 p-4"
       role="dialog"
-      aria-modal
+      aria-modal="true"
+      aria-labelledby="device-detail-title"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl border border-border bg-surface p-6 shadow-xl">
+      <div ref={dialogRef} tabIndex={-1} className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl border border-border bg-surface p-4 shadow-xl sm:p-6">
         <div className="mb-4 flex items-start justify-between gap-2">
-          <h2 className="text-lg font-semibold text-foreground">Dispositivo</h2>
+          <h2 id="device-detail-title" className="text-lg font-semibold text-foreground">Dispositivo</h2>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md px-2 py-1 text-sm text-muted hover:bg-background"
+            aria-label="Fechar"
+            className="flex min-h-10 min-w-10 items-center justify-center rounded-lg text-muted hover:bg-background hover:text-foreground"
           >
-            Fechar
+            <X className="h-5 w-5" aria-hidden />
           </button>
         </div>
 
         {loading ? (
-          <p className="text-sm text-muted">Carregando...</p>
+          <LoadingSkeleton rows={5} />
         ) : !detail ? (
-          <p className="text-sm text-danger">Nao foi possivel carregar.</p>
+          <ErrorState
+            title="Não foi possível carregar o dispositivo."
+            action={
+              <button
+                type="button"
+                onClick={() => void load()}
+                className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-on-primary hover:bg-primary-hover"
+              >
+                <RefreshCw className="h-4 w-4" aria-hidden />
+                Tentar de novo
+              </button>
+            }
+          />
         ) : (
           <form onSubmit={onSave} className="space-y-3 text-sm">
             <div className="rounded-lg border border-border bg-background/50 px-3 py-2 text-xs text-muted">
@@ -185,11 +236,11 @@ export function DeviceDetailModal({ deviceId, clients, onClose, onSaved }: Props
                 {detail.isOnline ? "Online" : "Offline"}
               </p>
               <p>
-                <span className="font-medium text-foreground">Ultima sincronizacao:</span>{" "}
+                <span className="font-medium text-foreground">Última sincronização:</span>{" "}
                 {new Date(detail.lastSeenAt).toLocaleString("pt-BR")}
               </p>
               <p>
-                <span className="font-medium text-foreground">Ultimo boot do SO:</span>{" "}
+                <span className="font-medium text-foreground">Último boot do SO:</span>{" "}
                 {detail.lastOsBootAt
                   ? new Date(detail.lastOsBootAt).toLocaleString("pt-BR")
                   : "—"}
@@ -212,26 +263,59 @@ export function DeviceDetailModal({ deviceId, clients, onClose, onSaved }: Props
                 {formatHardwareSummaryLine(detail)}
               </p>
               <p className="break-words">
-                <span className="font-medium text-foreground">Antivirus:</span>{" "}
+                <span className="font-medium text-foreground">Antivírus:</span>{" "}
                 {formatAntivirusSummary(detail)}
               </p>
-              <p className="break-all">
-                <span className="font-medium text-foreground">Agent key:</span> {detail.agentKey}
+              <p className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                  <KeyRound className="h-4 w-4 text-primary" aria-hidden />
+                  Chave do agente:
+                </span>
+                {/* Backend devolve a chave mascarada (**** + ultimos 4). */}
+                <code className="font-mono text-xs text-foreground">
+                  {detail.agentKey}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => setConfirmRotate(true)}
+                  disabled={rotating}
+                  className="min-h-10 rounded-lg border border-border bg-surface px-3 py-1.5 text-xs font-semibold text-foreground transition hover:bg-background disabled:opacity-50"
+                >
+                  Rotacionar chave (Admin)
+                </button>
               </p>
+              <p className="text-muted">
+                Por segurança, a chave aparece mascarada. O valor completo só
+                é mostrado uma vez, ao rotacionar (Admin) — e a chave antiga
+                para de funcionar na hora.
+              </p>
+              {rotatedKey ? (
+                <p className="flex flex-wrap items-center gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2">
+                  <span className="font-medium text-foreground">
+                    Nova chave (copie agora):
+                  </span>
+                  <MaskedSecret
+                    value={rotatedKey}
+                    label="nova chave do agente"
+                    initiallyRevealed
+                  />
+                </p>
+              ) : null}
             </div>
 
             <div>
-              <label className="text-xs font-medium text-muted">Cliente (cadastro)</label>
+              <label className="text-xs font-medium text-muted" htmlFor="device-client">Cliente (cadastro)</label>
               {clientLinkedByAgent ? (
                 <p className="mt-1 rounded-lg border border-border bg-muted/30 px-3 py-2 text-foreground">
                   {registeredClientLabel ?? detail.clientName}
                   <span className="mt-1 block text-xs text-muted">
-                    Vinculado pela KEY do agente; nao pode ser alterado aqui.
+                    Vinculado pelo código da empresa na instalação do agente; não pode ser alterado aqui.
                   </span>
                 </p>
               ) : (
                 <select
-                  className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2"
+                  id="device-client"
+                  className="mt-1 min-h-10 w-full rounded-lg border border-border bg-background px-3 py-2"
                   value={clientId}
                   onChange={(e) => setClientId(e.target.value)}
                 >
@@ -246,9 +330,10 @@ export function DeviceDetailModal({ deviceId, clients, onClose, onSaved }: Props
             </div>
 
             <div>
-              <label className="text-xs font-medium text-muted">Nome exibido (cliente)</label>
+              <label className="text-xs font-medium text-muted" htmlFor="device-client-name">Nome exibido (cliente)</label>
               <input
-                className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2"
+                id="device-client-name"
+                className="mt-1 min-h-10 w-full rounded-lg border border-border bg-background px-3 py-2"
                 value={clientName}
                 onChange={(e) => setClientName(e.target.value)}
                 maxLength={200}
@@ -256,9 +341,10 @@ export function DeviceDetailModal({ deviceId, clients, onClose, onSaved }: Props
             </div>
 
             <div>
-              <label className="text-xs font-medium text-muted">Hostname</label>
+              <label className="text-xs font-medium text-muted" htmlFor="device-hostname">Hostname</label>
               <input
-                className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2"
+                id="device-hostname"
+                className="mt-1 min-h-10 w-full rounded-lg border border-border bg-background px-3 py-2"
                 value={hostname}
                 onChange={(e) => setHostname(e.target.value)}
                 maxLength={150}
@@ -266,9 +352,10 @@ export function DeviceDetailModal({ deviceId, clients, onClose, onSaved }: Props
             </div>
 
             <div>
-              <label className="text-xs font-medium text-muted">Utilizador</label>
+              <label className="text-xs font-medium text-muted" htmlFor="device-username">Usuário</label>
               <input
-                className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2"
+                id="device-username"
+                className="mt-1 min-h-10 w-full rounded-lg border border-border bg-background px-3 py-2"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 maxLength={120}
@@ -278,11 +365,11 @@ export function DeviceDetailModal({ deviceId, clients, onClose, onSaved }: Props
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-4">
               <button
                 type="button"
-                onClick={onDelete}
+                onClick={() => setConfirmDelete(true)}
                 disabled={deleting || saving}
                 className="rounded-lg border border-danger/50 px-4 py-2 text-sm text-danger hover:bg-danger/10 disabled:opacity-50"
               >
-                {deleting ? "Excluindo..." : "Excluir maquina"}
+                <Trash2 className="h-4 w-4" aria-hidden /> Excluir dispositivo
               </button>
               <div className="flex gap-2">
                 <button
@@ -295,15 +382,33 @@ export function DeviceDetailModal({ deviceId, clients, onClose, onSaved }: Props
                 <button
                   type="submit"
                   disabled={saving || deleting}
-                  className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+                  className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-on-primary disabled:opacity-50"
                 >
-                  {saving ? "Salvando..." : "Salvar"}
+                  {saving ? "Salvando…" : "Salvar"}
                 </button>
               </div>
             </div>
           </form>
         )}
       </div>
+      <ConfirmDialog
+        open={confirmRotate}
+        title="Rotacionar a chave do agente?"
+        description="A chave atual para de funcionar imediatamente e o agente deste dispositivo só volta a sincronizar com a nova chave. A nova chave é mostrada uma única vez."
+        confirmLabel="Rotacionar chave"
+        busy={rotating}
+        onConfirm={() => void onRotateAgentKey()}
+        onCancel={() => setConfirmRotate(false)}
+      />
+      <ConfirmDialog
+        open={confirmDelete}
+        title="Excluir este dispositivo?"
+        description="Ele sai do inventário. Chamados antigos continuam existindo, mas deixam de apontar para esta máquina."
+        confirmLabel="Excluir dispositivo"
+        busy={deleting}
+        onConfirm={() => void onDelete()}
+        onCancel={() => setConfirmDelete(false)}
+      />
     </div>
   );
 }

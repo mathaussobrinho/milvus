@@ -1,9 +1,12 @@
 "use client";
 
 import { apiFetch } from "@/lib/client-api";
+import { unwrapItems } from "@/lib/pagination";
 import { showToast } from "@/lib/toast";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { Pagination, paginate } from "@/components/ui/Pagination";
 
 export type AnalystRow = {
   id: string;
@@ -15,6 +18,7 @@ export type AnalystRow = {
   lastLoginAt: string | null;
   createdAt: string;
   updatedAt: string;
+  role: string;
 };
 
 type Props = {
@@ -36,12 +40,15 @@ export function AnalystsManager({ initial }: Props) {
   const [editPassword, setEditPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<AnalystRow | null>(null);
+  const [page, setPage] = useState(1);
+  const pageSize = 20;
 
   async function refresh() {
     try {
       const res = await apiFetch("/api/v1/analysts");
       if (!res.ok) return;
-      const data = (await res.json()) as AnalystRow[];
+      const data = unwrapItems<AnalystRow>(await res.json());
       setRows(data);
       router.refresh();
     } catch {
@@ -67,7 +74,7 @@ export function AnalystsManager({ initial }: Props) {
       });
       if (!res.ok) {
         const j = (await res.json().catch(() => null)) as { error?: string } | null;
-        const message = j?.error ?? "Nao foi possivel criar o analista.";
+        const message = j?.error ?? "Não foi possível criar o analista.";
         setError(message);
         showToast({ title: "Erro ao criar analista", description: message, variant: "error" });
         return;
@@ -84,8 +91,8 @@ export function AnalystsManager({ initial }: Props) {
         variant: "success",
       });
     } catch {
-      setError("Falha de rede.");
-      showToast({ title: "Erro ao criar analista", description: "Falha de rede.", variant: "error" });
+      setError("Não foi possível conectar. Confira sua conexão e tente de novo.");
+      showToast({ title: "Erro ao criar analista", description: "Não foi possível conectar. Confira sua conexão e tente de novo.", variant: "error" });
     } finally {
       setBusy(false);
     }
@@ -118,7 +125,7 @@ export function AnalystsManager({ initial }: Props) {
       });
       if (!res.ok) {
         const j = (await res.json().catch(() => null)) as { error?: string } | null;
-        const message = j?.error ?? "Nao foi possivel salvar.";
+        const message = j?.error ?? "Não foi possível salvar.";
         setError(message);
         showToast({ title: "Erro ao salvar analista", description: message, variant: "error" });
         return;
@@ -128,19 +135,18 @@ export function AnalystsManager({ initial }: Props) {
       await refresh();
       showToast({
         title: "Analista atualizado",
-        description: "Alteracoes salvas com sucesso.",
+        description: "Alterações salvas com sucesso.",
         variant: "success",
       });
     } catch {
-      setError("Falha de rede.");
-      showToast({ title: "Erro ao salvar analista", description: "Falha de rede.", variant: "error" });
+      setError("Não foi possível conectar. Confira sua conexão e tente de novo.");
+      showToast({ title: "Erro ao salvar analista", description: "Não foi possível conectar. Confira sua conexão e tente de novo.", variant: "error" });
     } finally {
       setBusy(false);
     }
   }
 
   async function remove(id: string) {
-    if (!confirm("Excluir este analista?")) return;
     setBusy(true);
     setError(null);
     try {
@@ -149,13 +155,14 @@ export function AnalystsManager({ initial }: Props) {
       });
       if (!res.ok) {
         const j = (await res.json().catch(() => null)) as { error?: string } | null;
-        setError(j?.error ?? "Nao foi possivel excluir.");
+        setError(j?.error ?? "Não foi possível excluir.");
         return;
       }
       if (editingId === id) setEditingId(null);
+      setPendingDelete(null);
       await refresh();
     } catch {
-      setError("Falha de rede.");
+      setError("Não foi possível conectar. Confira sua conexão e tente de novo.");
     } finally {
       setBusy(false);
     }
@@ -173,11 +180,11 @@ export function AnalystsManager({ initial }: Props) {
   }
 
   return (
-    <div className="space-y-6 p-6">
+    <div className="space-y-6 p-4 sm:p-6">
       <h2 className="text-lg font-semibold text-foreground">Analistas</h2>
       <p className="text-sm text-muted">
-        Usuarios internos que atendem chamados. Senhas com hash (BCrypt). O
-        ultimo login e atualizado a cada entrada na plataforma.
+        Pessoas da sua equipe que atendem os chamados. O último login é
+        atualizado a cada entrada na plataforma.
       </p>
 
       <section className="rounded-xl border border-border bg-surface p-5 shadow-sm">
@@ -188,6 +195,7 @@ export function AnalystsManager({ initial }: Props) {
               required
               className="rounded-lg border border-border bg-background px-3 py-2 text-sm"
               placeholder="Nome"
+              aria-label="Nome do analista"
               value={name}
               onChange={(e) => setName(e.target.value)}
             />
@@ -196,6 +204,7 @@ export function AnalystsManager({ initial }: Props) {
               type="email"
               className="rounded-lg border border-border bg-background px-3 py-2 text-sm"
               placeholder="E-mail"
+              aria-label="E-mail do analista"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
             />
@@ -203,6 +212,7 @@ export function AnalystsManager({ initial }: Props) {
               type="tel"
               className="rounded-lg border border-border bg-background px-3 py-2 text-sm"
               placeholder="Telefone (opcional)"
+              aria-label="Telefone do analista (opcional)"
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
             />
@@ -211,6 +221,7 @@ export function AnalystsManager({ initial }: Props) {
               type="password"
               className="rounded-lg border border-border bg-background px-3 py-2 text-sm"
               placeholder="Senha"
+              aria-label="Senha do analista"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               autoComplete="new-password"
@@ -219,7 +230,7 @@ export function AnalystsManager({ initial }: Props) {
               <button
                 type="submit"
                 disabled={busy}
-                className="w-full rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-white hover:opacity-95 disabled:opacity-50 sm:w-auto"
+                className="w-full rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-on-primary hover:bg-primary-hover disabled:opacity-50 sm:w-auto"
               >
                 Incluir
               </button>
@@ -233,9 +244,9 @@ export function AnalystsManager({ initial }: Props) {
               onChange={(e) => setMustChangeOnNextLogin(e.target.checked)}
             />
             <span>
-              Obrigar a alterar a senha no proximo login
+              Obrigar a alterar a senha no próximo login
               <span className="mt-0.5 block text-xs text-muted">
-                Apos o primeiro acesso, o usuario precisara definir uma nova senha.
+                Após o primeiro acesso, o usuário precisara definir uma nova senha.
               </span>
             </span>
           </label>
@@ -263,29 +274,30 @@ export function AnalystsManager({ initial }: Props) {
             {rows.length === 0 ? (
               <tr>
                 <td className="px-4 py-6 text-muted" colSpan={5}>
-                  Nenhum analista cadastrado.
+                  Nenhum analista cadastrado ainda. Use o formulário acima para incluir o primeiro.
                 </td>
               </tr>
             ) : (
-              rows.map((r) => (
+              paginate(rows, page, pageSize).map((r) => (
                 <tr key={r.id} className="hover:bg-background/80">
                   <td className="px-4 py-3">
                     {editingId === r.id ? (
                       <input
                         className="w-full rounded border border-border bg-background px-2 py-1 text-sm"
                         value={editName}
+                        aria-label="Nome do analista"
                         onChange={(e) => setEditName(e.target.value)}
                       />
                     ) : (
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-medium">{r.name}</span>
-                        {r.isMaster ? (
-                          <span className="rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-primary">
-                            Master
+                        {r.role ? (
+                          <span className="rounded-full bg-primary/15 px-2 py-0.5 text-xs font-semibold uppercase tracking-wide text-primary">
+                            {r.role}
                           </span>
                         ) : null}
                         {r.mustChangePassword ? (
-                          <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-800 dark:text-amber-200">
+                          <span className="rounded-full bg-warning/15 px-2 py-0.5 text-xs font-semibold uppercase tracking-wide text-warning">
                             Trocar senha
                           </span>
                         ) : null}
@@ -298,6 +310,7 @@ export function AnalystsManager({ initial }: Props) {
                         type="email"
                         className="w-full rounded border border-border bg-background px-2 py-1 text-sm"
                         value={editEmail}
+                        aria-label="E-mail do analista"
                         onChange={(e) => setEditEmail(e.target.value)}
                       />
                     ) : (
@@ -308,7 +321,7 @@ export function AnalystsManager({ initial }: Props) {
                     {new Date(r.updatedAt).toLocaleString("pt-BR")}
                   </td>
                   <td className="px-4 py-3">
-                    <span className="inline-flex rounded-full border border-border bg-background px-2.5 py-1 text-[11px] font-medium text-muted">
+                    <span className="inline-flex rounded-full border border-border bg-background px-2.5 py-1 text-xs font-medium text-muted">
                       {formatLogin(r.lastLoginAt)}
                     </span>
                   </td>
@@ -319,6 +332,7 @@ export function AnalystsManager({ initial }: Props) {
                           type="tel"
                           className="w-full max-w-xs rounded border border-border bg-background px-2 py-1 text-sm"
                           placeholder="Telefone (opcional)"
+              aria-label="Telefone do analista (opcional)"
                           value={editPhone}
                           onChange={(e) => setEditPhone(e.target.value)}
                         />
@@ -326,6 +340,7 @@ export function AnalystsManager({ initial }: Props) {
                           type="password"
                           className="w-full max-w-xs rounded border border-border bg-background px-2 py-1 text-sm"
                           placeholder="Nova senha (opcional)"
+              aria-label="Nova senha do analista (opcional)"
                           value={editPassword}
                           onChange={(e) => setEditPassword(e.target.value)}
                           autoComplete="new-password"
@@ -335,7 +350,7 @@ export function AnalystsManager({ initial }: Props) {
                             type="button"
                             disabled={busy}
                             onClick={saveEdit}
-                            className="text-sm text-primary hover:underline"
+                            className="min-h-10 px-1 text-sm text-primary hover:underline"
                           >
                             Salvar
                           </button>
@@ -346,7 +361,7 @@ export function AnalystsManager({ initial }: Props) {
                               setEditingId(null);
                               setEditPassword("");
                             }}
-                            className="text-sm text-muted hover:underline"
+                            className="min-h-10 px-1 text-sm text-muted hover:underline"
                           >
                             Cancelar
                           </button>
@@ -358,16 +373,16 @@ export function AnalystsManager({ initial }: Props) {
                           type="button"
                           disabled={busy}
                           onClick={() => startEdit(r)}
-                          className="text-sm text-primary hover:underline"
+                          className="min-h-10 px-1 text-sm text-primary hover:underline"
                         >
                           Editar
                         </button>
                         <button
                           type="button"
                           disabled={busy || r.isMaster}
-                          onClick={() => remove(r.id)}
-                          className="text-sm text-danger hover:underline disabled:cursor-not-allowed disabled:opacity-40"
-                          title={r.isMaster ? "Usuario master nao pode ser excluido" : undefined}
+                          onClick={() => setPendingDelete(r)}
+                          className="min-h-10 px-1 text-sm text-danger hover:underline disabled:cursor-not-allowed disabled:opacity-40"
+                          title={r.isMaster ? "O analista administrador não pode ser excluído" : undefined}
                         >
                           Excluir
                         </button>
@@ -380,6 +395,26 @@ export function AnalystsManager({ initial }: Props) {
           </tbody>
         </table>
       </div>
+      <Pagination
+        page={page}
+        pageSize={pageSize}
+        total={rows.length}
+        onPageChange={setPage}
+        itemLabel="analistas"
+      />
+      <ConfirmDialog
+        open={Boolean(pendingDelete)}
+        title="Excluir este analista?"
+        description={
+          pendingDelete
+            ? `${pendingDelete.name} perderá o acesso ao VisoHelp. Chamados atribuídos a essa pessoa continuam existindo.`
+            : ""
+        }
+        confirmLabel="Excluir analista"
+        busy={busy}
+        onConfirm={() => pendingDelete && void remove(pendingDelete.id)}
+        onCancel={() => setPendingDelete(null)}
+      />
     </div>
   );
 }

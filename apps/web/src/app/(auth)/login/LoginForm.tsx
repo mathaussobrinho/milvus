@@ -2,9 +2,13 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { getApiBase } from "@/lib/api-base";
-import { persistAuthToken } from "@/lib/auth-token";
+import {
+  getStoredTenantSlug,
+  persistAuthToken,
+  persistTenantSlug,
+} from "@/lib/auth-token";
 
 type LoginResponse = {
   accessToken: string;
@@ -14,7 +18,10 @@ type LoginResponse = {
     name: string;
     email: string;
     mustChangePassword: boolean;
+    tenantId?: string;
+    role?: string;
   };
+  tenant?: { id: string; name: string; trialEndsAt: string | null } | null;
 };
 
 export function LoginForm() {
@@ -24,8 +31,21 @@ export function LoginForm() {
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  // Slug só é exigido quando o e-mail existe em mais de uma empresa (409).
+  const [tenantSlug, setTenantSlug] = useState("");
+  const [needsTenantSlug, setNeedsTenantSlug] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const fromUrl = searchParams.get("tenant")?.trim();
+    if (fromUrl) {
+      setTenantSlug(fromUrl);
+      setNeedsTenantSlug(true);
+    } else {
+      setTenantSlug(getStoredTenantSlug());
+    }
+  }, [searchParams]);
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -35,14 +55,35 @@ export function LoginForm() {
       const res = await fetch(`${getApiBase()}/api/v1/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({
+          email: email.trim(),
+          password,
+          ...(tenantSlug.trim() ? { tenantSlug: tenantSlug.trim() } : {}),
+        }),
       });
       if (!res.ok) {
-        setError("E-mail ou senha invalidos.");
+        const j = (await res.json().catch(() => null)) as {
+          error?: string;
+        } | null;
+        if (res.status === 409) {
+          // E-mail em mais de uma empresa: pede o slug e tenta de novo.
+          setNeedsTenantSlug(true);
+          setError(
+            j?.error ??
+              "Este e-mail existe em mais de uma empresa. Informe o identificador da empresa.",
+          );
+        } else if (res.status === 403) {
+          setError(j?.error ?? "Empresa suspensa. Fale com o suporte.");
+        } else if (res.status === 429) {
+          setError("Muitas tentativas em pouco tempo. Aguarde e tente de novo.");
+        } else {
+          setError("E-mail ou senha inválidos.");
+        }
         return;
       }
       const data = (await res.json()) as LoginResponse;
       persistAuthToken(data.accessToken, data.expiresIn);
+      persistTenantSlug(data.tenant?.id ?? data.analyst.tenantId);
       router.push(nextPath.startsWith("/") ? nextPath : "/dashboard");
       router.refresh();
     } catch {
@@ -53,8 +94,8 @@ export function LoginForm() {
   }
 
   return (
-    <div className="rounded-2xl border border-border bg-surface p-8 shadow-xl">
-      <h1 className="text-xl font-semibold text-foreground">Entrar</h1>
+    <div className="vh-card rounded-3xl p-8">
+      <h1 className="vh-display text-3xl text-foreground">Entrar</h1>
       <p className="mt-1 text-sm text-muted">
         Acesse o painel com seu e-mail corporativo.
       </p>
@@ -69,7 +110,7 @@ export function LoginForm() {
             type="email"
             autoComplete="username"
             required
-            className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2.5 text-sm text-foreground outline-none ring-primary focus:border-primary focus:ring-1"
+            className="mt-1 w-full rounded-xl border border-border bg-background px-3.5 py-3 text-sm text-foreground outline-none ring-primary focus:border-primary focus:ring-1"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
           />
@@ -83,11 +124,34 @@ export function LoginForm() {
             type="password"
             autoComplete="current-password"
             required
-            className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2.5 text-sm text-foreground outline-none ring-primary focus:border-primary focus:ring-1"
+            className="mt-1 w-full rounded-xl border border-border bg-background px-3.5 py-3 text-sm text-foreground outline-none ring-primary focus:border-primary focus:ring-1"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
           />
         </div>
+        {needsTenantSlug ? (
+          <div>
+            <label
+              className="text-xs font-medium text-foreground/80"
+              htmlFor="tenant-slug"
+            >
+              Identificador da empresa
+            </label>
+            <input
+              id="tenant-slug"
+              autoComplete="organization"
+              required
+              placeholder="ex.: minha-empresa"
+              className="mt-1 w-full rounded-xl border border-border bg-background px-3.5 py-3 text-sm text-foreground outline-none ring-primary focus:border-primary focus:ring-1"
+              value={tenantSlug}
+              onChange={(e) => setTenantSlug(e.target.value)}
+            />
+            <p className="mt-1 text-xs text-muted">
+              É o identificador criado no cadastro da empresa (veio no e-mail
+              de boas-vindas).
+            </p>
+          </div>
+        ) : null}
         {error ? (
           <p className="text-sm text-danger" role="alert">
             {error}
@@ -96,7 +160,7 @@ export function LoginForm() {
         <button
           type="submit"
           disabled={busy}
-          className="w-full rounded-lg bg-primary py-2.5 text-sm font-semibold text-white transition hover:bg-primary/90 disabled:opacity-50"
+          className="w-full rounded-full bg-gradient-to-r from-teal-600 to-teal-500 py-3 text-sm font-bold text-white shadow-lg shadow-teal-600/25 transition hover:-translate-y-px hover:shadow-xl disabled:opacity-50"
         >
           {busy ? "Entrando..." : "Entrar"}
         </button>
@@ -105,6 +169,15 @@ export function LoginForm() {
       <p className="mt-6 text-center text-sm text-muted">
         <Link href="/esqueci-senha" className="text-primary hover:underline">
           Esqueci a senha
+        </Link>
+      </p>
+      <p className="mt-3 border-t border-border pt-4 text-center text-sm text-muted">
+        Sua empresa ainda não usa o VisoHelp?{" "}
+        <Link
+          href="/cadastro-empresa"
+          className="font-semibold text-primary hover:underline"
+        >
+          Criar conta e testar grátis
         </Link>
       </p>
     </div>

@@ -6,6 +6,8 @@ import { useState } from "react";
 import { priorityLabel, statusLabel } from "@/components/tickets/ticketLabels";
 import { apiFetch } from "@/lib/client-api";
 import { showToast } from "@/lib/toast";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { MaskedSecret } from "@/components/ui/MaskedSecret";
 
 export type ClientDetail = {
   id: string;
@@ -49,6 +51,9 @@ export function ClientDetailView({ initial }: Props) {
   const [employees, setEmployees] = useState(initial.employees ?? []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<
+    NonNullable<ClientDetail["employees"]>[number] | null
+  >(null);
 
   const [newName, setNewName] = useState("");
   const [newDepartment, setNewDepartment] = useState("");
@@ -92,9 +97,9 @@ export function ClientDetailView({ initial }: Props) {
       });
       if (!res.ok) {
         const j = (await res.json().catch(() => null)) as { error?: string } | null;
-        const message = j?.error ?? "Nao foi possivel incluir funcionario.";
+        const message = j?.error ?? "Não foi possível incluir funcionário.";
         setError(message);
-        showToast({ title: "Erro ao incluir funcionario", description: message, variant: "error" });
+        showToast({ title: "Erro ao incluir funcionário", description: message, variant: "error" });
         return;
       }
       setNewName("");
@@ -105,13 +110,13 @@ export function ClientDetailView({ initial }: Props) {
       setNewPrimary(false);
       await reloadEmployees();
       showToast({
-        title: "Funcionario incluido",
+        title: "Funcionário incluído",
         description: "Cadastro salvo com sucesso.",
         variant: "success",
       });
     } catch {
-      setError("Falha de rede.");
-      showToast({ title: "Erro ao incluir funcionario", description: "Falha de rede.", variant: "error" });
+      setError("Não foi possível conectar. Confira sua conexão e tente de novo.");
+      showToast({ title: "Erro ao incluir funcionário", description: "Não foi possível conectar. Confira sua conexão e tente de novo.", variant: "error" });
     } finally {
       setBusy(false);
     }
@@ -147,28 +152,27 @@ export function ClientDetailView({ initial }: Props) {
       });
       if (!res.ok) {
         const j = (await res.json().catch(() => null)) as { error?: string } | null;
-        const message = j?.error ?? "Nao foi possivel salvar funcionario.";
+        const message = j?.error ?? "Não foi possível salvar funcionário.";
         setError(message);
-        showToast({ title: "Erro ao salvar funcionario", description: message, variant: "error" });
+        showToast({ title: "Erro ao salvar funcionário", description: message, variant: "error" });
         return;
       }
       setEditingId(null);
       await reloadEmployees();
       showToast({
-        title: "Funcionario atualizado",
-        description: "Alteracoes salvas com sucesso.",
+        title: "Funcionário atualizado",
+        description: "Alterações salvas com sucesso.",
         variant: "success",
       });
     } catch {
-      setError("Falha de rede.");
-      showToast({ title: "Erro ao salvar funcionario", description: "Falha de rede.", variant: "error" });
+      setError("Não foi possível conectar. Confira sua conexão e tente de novo.");
+      showToast({ title: "Erro ao salvar funcionário", description: "Não foi possível conectar. Confira sua conexão e tente de novo.", variant: "error" });
     } finally {
       setBusy(false);
     }
   }
 
   async function removeEmployee(id: string) {
-    if (!confirm("Excluir este funcionario?")) return;
     setError(null);
     setBusy(true);
     try {
@@ -177,21 +181,22 @@ export function ClientDetailView({ initial }: Props) {
       });
       if (!res.ok) {
         const j = (await res.json().catch(() => null)) as { error?: string } | null;
-        const message = j?.error ?? "Nao foi possivel excluir funcionario.";
+        const message = j?.error ?? "Não foi possível excluir funcionário.";
         setError(message);
-        showToast({ title: "Erro ao excluir funcionario", description: message, variant: "error" });
+        showToast({ title: "Erro ao excluir funcionário", description: message, variant: "error" });
         return;
       }
       if (editingId === id) setEditingId(null);
+      setPendingDelete(null);
       await reloadEmployees();
       showToast({
-        title: "Funcionario excluido",
+        title: "Funcionário excluído",
         description: "Registro removido com sucesso.",
         variant: "success",
       });
     } catch {
-      setError("Falha de rede.");
-      showToast({ title: "Erro ao excluir funcionario", description: "Falha de rede.", variant: "error" });
+      setError("Não foi possível conectar. Confira sua conexão e tente de novo.");
+      showToast({ title: "Erro ao excluir funcionário", description: "Não foi possível conectar. Confira sua conexão e tente de novo.", variant: "error" });
     } finally {
       setBusy(false);
     }
@@ -204,17 +209,20 @@ export function ClientDetailView({ initial }: Props) {
           {initial.name}
         </h1>
         <p className="mt-1 text-sm text-muted">
-          Visao consolidada: dados do cliente e tickets vinculados.
+          Visão consolidada: dados do cliente e chamados vinculados.
         </p>
       </header>
 
       <section className="grid gap-4 rounded-xl border border-border bg-surface p-6 shadow-sm sm:grid-cols-2 lg:grid-cols-4">
         <div>
           <p className="text-xs font-medium uppercase tracking-wide text-muted">
-            Key publica
+            Código da empresa
           </p>
-          <p className="mt-1 font-mono text-lg font-semibold text-primary">
-            {initial.publicCode}
+          <p className="mt-1">
+            <MaskedSecret value={initial.publicCode} label="código da empresa" />
+          </p>
+          <p className="mt-1 text-xs text-muted">
+            Usado no portal do cliente e na instalação do agente.
           </p>
         </div>
         <div>
@@ -241,25 +249,25 @@ export function ClientDetailView({ initial }: Props) {
 
       <section>
         <h2 className="text-base font-semibold text-foreground">
-          Tickets desta empresa
+          Chamados desta empresa
         </h2>
         <p className="mt-1 text-sm text-muted">
-          Chamados vinculados a este cliente. Abra na central de tickets para ver
-          detalhes e comentarios.
+          Chamados vinculados a este cliente. Abra na central de chamados para ver
+          detalhes e comentários.
         </p>
 
         {initial.tickets.length === 0 ? (
-          <p className="mt-4 text-sm text-muted">Nenhum ticket ainda.</p>
+          <p className="mt-4 text-sm text-muted">Nenhum chamado ainda.</p>
         ) : (
           <div className="mt-4 overflow-x-auto rounded-xl border border-border bg-surface shadow-sm">
             <table className="min-w-full text-left text-sm">
               <thead className="border-b border-border bg-background text-xs uppercase text-muted">
                 <tr>
-                  <th className="px-4 py-3 font-medium">Ticket</th>
+                  <th className="px-4 py-3 font-medium">Chamado</th>
                   <th className="px-4 py-3 font-medium">Prioridade</th>
                   <th className="px-4 py-3 font-medium">Status</th>
                   <th className="px-4 py-3 font-medium">Atualizado</th>
-                  <th className="px-4 py-3 font-medium">Acao</th>
+                  <th className="px-4 py-3 font-medium">Ação</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -302,12 +310,12 @@ export function ClientDetailView({ initial }: Props) {
 
       <section>
         <h2 className="text-base font-semibold text-foreground">
-          Funcionarios desta empresa
+          Funcionários desta empresa
         </h2>
         <p className="mt-1 text-sm text-muted">
-          Contatos internos do cliente para atendimento. Alem de nome e
+          Contatos internos do cliente para atendimento. Além de nome e
           departamento, incluimos <strong>cargo</strong> para facilitar a
-          priorizacao e o encaminhamento.
+          priorização e o encaminhamento.
         </p>
 
         <form
@@ -320,18 +328,21 @@ export function ClientDetailView({ initial }: Props) {
             onChange={(e) => setNewName(e.target.value)}
             className="rounded-lg border border-border bg-background px-3 py-2 text-sm"
             placeholder="Nome"
+            aria-label="Nome do funcionário"
           />
           <input
             value={newDepartment}
             onChange={(e) => setNewDepartment(e.target.value)}
             className="rounded-lg border border-border bg-background px-3 py-2 text-sm"
             placeholder="Departamento"
+            aria-label="Departamento do funcionário"
           />
           <input
             value={newRole}
             onChange={(e) => setNewRole(e.target.value)}
             className="rounded-lg border border-border bg-background px-3 py-2 text-sm"
             placeholder="Cargo"
+            aria-label="Cargo do funcionário"
           />
           <input
             type="email"
@@ -339,12 +350,14 @@ export function ClientDetailView({ initial }: Props) {
             onChange={(e) => setNewEmail(e.target.value)}
             className="rounded-lg border border-border bg-background px-3 py-2 text-sm"
             placeholder="E-mail"
+            aria-label="E-mail do funcionário"
           />
           <input
             value={newPhone}
             onChange={(e) => setNewPhone(e.target.value)}
             className="rounded-lg border border-border bg-background px-3 py-2 text-sm"
             placeholder="Telefone"
+            aria-label="Telefone do funcionário"
           />
           <div className="flex items-center gap-3">
             <label className="flex items-center gap-2 text-xs text-foreground">
@@ -358,7 +371,7 @@ export function ClientDetailView({ initial }: Props) {
             <button
               type="submit"
               disabled={busy}
-              className="rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-white hover:opacity-95 disabled:opacity-50"
+              className="rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-on-primary hover:bg-primary-hover disabled:opacity-50"
             >
               Incluir
             </button>
@@ -369,7 +382,7 @@ export function ClientDetailView({ initial }: Props) {
 
         {employees.length === 0 ? (
           <p className="mt-4 text-sm text-muted">
-            Nenhum funcionario cadastrado para este cliente.
+            Nenhum funcionário cadastrado ainda. Use o formulário acima para incluir o primeiro contato.
           </p>
         ) : (
           <div className="mt-4 overflow-x-auto rounded-xl border border-border bg-surface shadow-sm">
@@ -380,7 +393,7 @@ export function ClientDetailView({ initial }: Props) {
                   <th className="px-4 py-3 font-medium">Departamento</th>
                   <th className="px-4 py-3 font-medium">Cargo</th>
                   <th className="px-4 py-3 font-medium">Contato</th>
-                  <th className="px-4 py-3 font-medium">Acoes</th>
+                  <th className="px-4 py-3 font-medium">Ações</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -390,6 +403,7 @@ export function ClientDetailView({ initial }: Props) {
                       {editingId === emp.id ? (
                         <input
                           value={editName}
+                            aria-label="Nome do funcionário"
                           onChange={(e) => setEditName(e.target.value)}
                           className="w-full rounded border border-border bg-background px-2 py-1 text-sm"
                         />
@@ -399,7 +413,7 @@ export function ClientDetailView({ initial }: Props) {
                             {emp.name}
                           </span>
                           {emp.isPrimary ? (
-                            <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-primary">
+                            <span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-semibold uppercase tracking-wide text-primary">
                               Principal
                             </span>
                           ) : null}
@@ -410,6 +424,7 @@ export function ClientDetailView({ initial }: Props) {
                       {editingId === emp.id ? (
                         <input
                           value={editDepartment}
+                            aria-label="Departamento do funcionário"
                           onChange={(e) => setEditDepartment(e.target.value)}
                           className="w-full rounded border border-border bg-background px-2 py-1 text-sm"
                         />
@@ -421,6 +436,7 @@ export function ClientDetailView({ initial }: Props) {
                       {editingId === emp.id ? (
                         <input
                           value={editRole}
+                            aria-label="Cargo do funcionário"
                           onChange={(e) => setEditRole(e.target.value)}
                           className="w-full rounded border border-border bg-background px-2 py-1 text-sm"
                         />
@@ -434,12 +450,14 @@ export function ClientDetailView({ initial }: Props) {
                           <input
                             type="email"
                             value={editEmail}
+                            aria-label="E-mail do funcionário"
                             onChange={(e) => setEditEmail(e.target.value)}
                             className="rounded border border-border bg-background px-2 py-1 text-sm"
                             placeholder="E-mail"
                           />
                           <input
                             value={editPhone}
+                            aria-label="Telefone do funcionário"
                             onChange={(e) => setEditPhone(e.target.value)}
                             className="rounded border border-border bg-background px-2 py-1 text-sm"
                             placeholder="Telefone"
@@ -464,7 +482,7 @@ export function ClientDetailView({ initial }: Props) {
                             type="button"
                             onClick={saveEmployee}
                             disabled={busy}
-                            className="text-sm text-primary hover:underline"
+                            className="min-h-10 px-1 text-sm text-primary hover:underline"
                           >
                             Salvar
                           </button>
@@ -472,7 +490,7 @@ export function ClientDetailView({ initial }: Props) {
                             type="button"
                             onClick={() => setEditingId(null)}
                             disabled={busy}
-                            className="text-sm text-muted hover:underline"
+                            className="min-h-10 px-1 text-sm text-muted hover:underline"
                           >
                             Cancelar
                           </button>
@@ -483,15 +501,15 @@ export function ClientDetailView({ initial }: Props) {
                             type="button"
                             onClick={() => startEditEmployee(emp)}
                             disabled={busy}
-                            className="text-sm text-primary hover:underline"
+                            className="min-h-10 px-1 text-sm text-primary hover:underline"
                           >
                             Editar
                           </button>
                           <button
                             type="button"
-                            onClick={() => removeEmployee(emp.id)}
+                            onClick={() => setPendingDelete(emp)}
                             disabled={busy}
-                            className="text-sm text-danger hover:underline"
+                            className="min-h-10 px-1 text-sm text-danger hover:underline"
                           >
                             Excluir
                           </button>
@@ -505,6 +523,19 @@ export function ClientDetailView({ initial }: Props) {
           </div>
         )}
       </section>
+      <ConfirmDialog
+        open={Boolean(pendingDelete)}
+        title="Excluir este funcionário?"
+        description={
+          pendingDelete
+            ? `${pendingDelete.name} sai da lista de contatos deste cliente.`
+            : ""
+        }
+        confirmLabel="Excluir funcionário"
+        busy={busy}
+        onConfirm={() => pendingDelete && void removeEmployee(pendingDelete.id)}
+        onCancel={() => setPendingDelete(null)}
+      />
     </div>
   );
 }

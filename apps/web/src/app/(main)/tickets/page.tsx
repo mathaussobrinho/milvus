@@ -1,6 +1,5 @@
 import { Suspense } from "react";
 import { fetchJson } from "@/lib/api";
-import { getApiBase } from "@/lib/api-base";
 import { TicketsWorkspace } from "@/components/tickets/TicketsWorkspace";
 import type { TicketRow } from "@/components/tickets/ticketLabels";
 
@@ -9,6 +8,12 @@ function normalizeTicketRow(r: TicketRow): TicketRow {
     ...r,
     assigneeAnalystId: r.assigneeAnalystId ?? null,
     assigneeName: r.assigneeName ?? null,
+    firstResponseAt: r.firstResponseAt ?? null,
+    resolvedAt: r.resolvedAt ?? null,
+    slaFirstResponseDueAt: r.slaFirstResponseDueAt ?? null,
+    slaResolutionDueAt: r.slaResolutionDueAt ?? null,
+    slaBreached: r.slaBreached ?? false,
+    slaAtRisk: r.slaAtRisk ?? false,
   };
 }
 
@@ -18,7 +23,6 @@ export default async function TicketsPage() {
     fetchJson<{ id: string; name: string }[]>("/api/v1/clients"),
     fetchJson<{ id: string; name: string }[]>("/api/v1/analysts"),
   ]);
-  const apiBase = getApiBase();
 
   const initialTickets = rows?.map(normalizeTicketRow) ?? null;
   const initialClients = (clientsRaw ?? []).map((c) => ({
@@ -33,14 +37,13 @@ export default async function TicketsPage() {
   return (
     <Suspense
       fallback={
-        <div className="flex-1 p-6 text-sm text-muted">Carregando tickets...</div>
+        <div className="flex-1 p-4 sm:p-6 text-sm text-muted">Carregando chamados…</div>
       }
     >
       <TicketsWorkspace
         initialTickets={initialTickets}
         initialClients={initialClients}
         initialAnalysts={initialAnalysts}
-        apiBase={apiBase}
       />
     </Suspense>
   );

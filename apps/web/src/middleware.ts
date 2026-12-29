@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { AUTH_COOKIE } from "@/lib/auth-token";
 
-const PUBLIC_PATHS = new Set(["/login", "/esqueci-senha", "/redefinir-senha"]);
+const PUBLIC_PATHS = new Set(["/login", "/esqueci-senha", "/redefinir-senha", "/cadastro-empresa"]);
 
 /** Portal publico (clientes) — sem cookie de analista. */
 const ANONYMOUS_PORTAL_PATHS = new Set(["/abrir-chamado", "/limpar-dados-portal"]);

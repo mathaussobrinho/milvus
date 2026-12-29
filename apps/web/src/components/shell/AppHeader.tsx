@@ -8,12 +8,9 @@ type Props = {
 
 export function AppHeader({ title, subtitle, action }: Props) {
   return (
-    <header className="flex flex-wrap items-center justify-between gap-4 border-b border-border bg-surface px-6 py-4">
-      <div>
-        <p className="text-xs font-medium uppercase tracking-wide text-muted">
-          VisoHelp
-        </p>
-        <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+    <header className="flex flex-wrap items-center justify-between gap-4 border-b border-border bg-surface/85 px-4 py-5 backdrop-blur sm:px-6">
+      <div className="min-w-0">
+        <h1 className="vh-display text-3xl sm:text-4xl">{title}</h1>
         {subtitle ? (
           <p className="mt-1 text-sm text-muted">{subtitle}</p>
         ) : null}

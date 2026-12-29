@@ -55,25 +55,34 @@ function KanbanColumn({
 
   const headerAccent =
     columnId === "done"
-      ? "border-l-primary"
+      ? "border-l-success"
       : columnId === "in_progress"
-        ? "border-l-blue-500"
-        : "border-l-danger";
+        ? "border-l-primary"
+        : columnId === "waiting"
+          ? "border-l-warning"
+          : "border-l-info";
 
   return (
     <div
       ref={setNodeRef}
-      className={`flex min-h-[320px] min-w-[260px] flex-1 flex-col rounded-xl border border-border bg-surface p-3 ${
-        isOver ? "ring-2 ring-primary/40" : ""
+      className={`flex min-h-[320px] min-w-[270px] flex-1 flex-col rounded-3xl border border-border bg-surface/70 p-3 shadow-[var(--shadow-card)] backdrop-blur transition-all duration-200 ${
+        isOver ? "scale-[1.01] bg-primary/8 ring-2 ring-primary/50" : ""
       }`}
     >
       <div
-        className={`mb-3 border-l-4 ${headerAccent} bg-background/90 px-2 py-2 pl-3`}
+        className={`mb-3 flex items-center justify-between gap-2 rounded-2xl border-l-4 ${headerAccent} bg-background/90 px-3 py-2.5 shadow-sm`}
       >
-        <h3 className="text-sm font-semibold text-foreground">{title}</h3>
-        <p className="text-[11px] text-muted">{tickets.length} tickets</p>
+        <h3 className="text-sm font-bold tracking-tight text-foreground">{title}</h3>
+        <span className="rounded-full bg-primary/12 px-2.5 py-0.5 text-xs font-bold text-primary">
+          {tickets.length}
+        </span>
       </div>
       <div className="flex flex-1 flex-col gap-2">
+        {tickets.length === 0 ? (
+          <p className="flex flex-1 items-center justify-center rounded-2xl border border-dashed border-border px-4 py-8 text-center text-xs text-muted">
+            Nenhum chamado aqui. Arraste um card pra esta coluna.
+          </p>
+        ) : null}
         {tickets.map((t) => (
           <DraggableTicket
             key={t.id}
@@ -105,7 +114,7 @@ function DraggableTicket({
       ticket={ticket}
       onOpen={onOpen}
       dragProps={{
-        ref: setNodeRef,
+        nodeRef: setNodeRef,
         style: style ?? {},
         listeners,
         attributes,
@@ -156,7 +165,7 @@ export function TicketsKanban({
 
     if (isTerminalStatus(ticket.status) && targetCol !== "done") {
       showToast({
-        title: "Chamado encerrado nao pode ser reaberto.",
+        title: "Chamado encerrado não pode ser reaberto.",
         variant: "error",
       });
       return;
@@ -182,7 +191,7 @@ export function TicketsKanban({
       if (!res.ok) {
         const j = (await res.json().catch(() => null)) as { error?: string } | null;
         showToast({
-          title: j?.error ?? "Nao foi possivel alterar o status.",
+          title: j?.error ?? "Não foi possível alterar o status.",
           variant: "error",
         });
         onTicketsChange(prev);
@@ -191,7 +200,7 @@ export function TicketsKanban({
       router.refresh();
     } catch {
       onTicketsChange(prev);
-      showToast({ title: "Falha de rede.", variant: "error" });
+      showToast({ title: "Não foi possível conectar. Confira sua conexão e tente de novo.", variant: "error" });
     }
   }
 

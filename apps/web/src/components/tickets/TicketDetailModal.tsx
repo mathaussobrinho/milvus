@@ -2,9 +2,26 @@
 
 import { isTerminalStatus } from "@/components/tickets/ticketLabels";
 import { apiFetch } from "@/lib/client-api";
+import { unwrapItems } from "@/lib/pagination";
 import { showToast } from "@/lib/toast";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
+import {
+  History,
+  Mail,
+  MonitorSmartphone,
+  Phone,
+  RefreshCw,
+  Timer,
+  Trash2,
+  UserRound,
+  X,
+} from "lucide-react";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { ErrorState, LoadingSkeleton } from "@/components/ui/States";
+import { useModalA11y } from "@/components/ui/useModalA11y";
+import { SlaBadge } from "./SlaBadge";
+/** TicketDetailDto do backend (fase1-2), nomes reais dos campos. */
 export type TicketDetail = {
   id: string;
   title: string;
@@ -19,6 +36,34 @@ export type TicketDetail = {
   deviceId: string | null;
   createdAt: string;
   updatedAt: string;
+  requesterName: string | null;
+  requesterEmail: string | null;
+  requesterPhone: string | null;
+  requesterDepartment: string | null;
+  requesterRole: string | null;
+  device: {
+    id: string;
+    hostname: string;
+    username: string;
+    operatingSystem: string;
+    isOnline: boolean;
+    lastSeenAt: string;
+  } | null;
+  firstResponseAt: string | null;
+  resolvedAt: string | null;
+  slaFirstResponseDueAt: string | null;
+  slaResolutionDueAt: string | null;
+  slaBreached: boolean;
+  slaAtRisk: boolean;
+  events:
+    | {
+        id: string;
+        type: string;
+        actorName: string;
+        details: string | null;
+        createdAt: string;
+      }[]
+    | null;
   comments: {
     id: string;
     body: string;
@@ -46,7 +91,7 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
   const [commentBody, setCommentBody] = useState("");
   const [internalOnly, setInternalOnly] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [tab, setTab] = useState<"detalhes" | "comentarios">("detalhes");
+  const [tab, setTab] = useState<"detalhes" | "comentários">("detalhes");
   const [clients, setClients] = useState<ClientOption[]>([]);
   const [devices, setDevices] = useState<DeviceOption[]>([]);
   const [editTitle, setEditTitle] = useState("");
@@ -60,6 +105,8 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const dialogRef = useModalA11y<HTMLDivElement>(Boolean(ticketId), onClose);
 
   const load = useCallback(async () => {
     if (!ticketId) return;
@@ -67,7 +114,7 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
     try {
       const res = await apiFetch(`/api/v1/tickets/${ticketId}`);
       if (!res.ok) {
-        setLoadError("Nao foi possivel carregar o ticket.");
+        setLoadError("Não foi possível carregar o chamado.");
         setDetail(null);
         return;
       }
@@ -81,7 +128,7 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
       setEditDeviceId(data.deviceId ?? "");
       setEditAssigneeId(data.assigneeAnalystId ?? "");
     } catch {
-      setLoadError("Falha de rede.");
+      setLoadError("Não foi possível conectar. Confira sua conexão e tente de novo.");
       setDetail(null);
     }
   }, [ticketId]);
@@ -109,15 +156,17 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
         ]);
         if (cancelled) return;
         if (cRes.ok) {
-          const list = (await cRes.json()) as { id: string; name: string }[];
+          const list = unwrapItems<{ id: string; name: string }>(
+            await cRes.json(),
+          );
           setClients(list.map((c) => ({ id: c.id, name: c.name })));
         }
         if (dRes.ok) {
-          const list = (await dRes.json()) as {
+          const list = unwrapItems<{
             id: string;
             hostname: string;
             clientName: string;
-          }[];
+          }>(await dRes.json());
           setDevices(
             list.map((d) => ({
               id: d.id,
@@ -127,7 +176,9 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
           );
         }
         if (aRes.ok) {
-          const list = (await aRes.json()) as { id: string; name: string }[];
+          const list = unwrapItems<{ id: string; name: string }>(
+            await aRes.json(),
+          );
           setAnalysts(list.map((x) => ({ id: x.id, name: x.name })));
         }
       } catch {
@@ -144,7 +195,7 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
     if (!ticketId || !commentBody.trim()) return;
     if (detail && isTerminalStatus(detail.status)) {
       showToast({
-        title: "Chamado encerrado; nao e possivel comentar.",
+        title: "Chamado encerrado; não é possível comentar.",
         variant: "error",
       });
       return;
@@ -193,22 +244,22 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
       });
       if (!res.ok) {
         const j = (await res.json().catch(() => null)) as { error?: string } | null;
-        const message = j?.error ?? "Nao foi possivel salvar.";
+        const message = j?.error ?? "Não foi possível salvar.";
         setSaveError(message);
-        showToast({ title: "Erro ao salvar ticket", description: message, variant: "error" });
+        showToast({ title: "Erro ao salvar chamado", description: message, variant: "error" });
         if (detail) setEditStatus(detail.status);
         return;
       }
       await load();
       router.refresh();
       showToast({
-        title: "Ticket atualizado",
-        description: "Alteracoes salvas com sucesso.",
+        title: "Chamado atualizado",
+        description: "Alterações salvas com sucesso.",
         variant: "success",
       });
     } catch {
-      setSaveError("Falha de rede.");
-      showToast({ title: "Erro ao salvar ticket", description: "Falha de rede.", variant: "error" });
+      setSaveError("Não foi possível conectar. Confira sua conexão e tente de novo.");
+      showToast({ title: "Erro ao salvar chamado", description: "Não foi possível conectar. Confira sua conexão e tente de novo.", variant: "error" });
       if (detail) setEditStatus(detail.status);
     } finally {
       setSaving(false);
@@ -217,12 +268,6 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
 
   async function deleteTicket() {
     if (!ticketId || !detail) return;
-    if (
-      !window.confirm(
-        "Excluir este chamado permanentemente? Comentarios e historico serao apagados. Esta acao nao pode ser desfeita."
-      )
-    )
-      return;
     setDeleting(true);
     try {
       const res = await apiFetch(`/api/v1/tickets/${ticketId}`, {
@@ -232,22 +277,23 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
         const j = (await res.json().catch(() => null)) as { error?: string } | null;
         showToast({
           title: "Erro ao excluir",
-          description: j?.error ?? "Nao foi possivel excluir o chamado.",
+          description: j?.error ?? "Não foi possível excluir o chamado.",
           variant: "error",
         });
         return;
       }
       showToast({
-        title: "Chamado excluido",
+        title: "Chamado excluído",
         description: "O registro foi removido.",
         variant: "success",
       });
+      setConfirmDelete(false);
       onClose();
       router.refresh();
     } catch {
       showToast({
         title: "Erro ao excluir",
-        description: "Falha de rede.",
+        description: "Não foi possível conectar. Confira sua conexão e tente de novo.",
         variant: "error",
       });
     } finally {
@@ -264,7 +310,7 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
       aria-modal="true"
       aria-labelledby="ticket-detail-title"
     >
-      <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-border bg-surface shadow-2xl">
+      <div ref={dialogRef} tabIndex={-1} className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-border bg-surface shadow-2xl">
         <header className="flex shrink-0 items-start justify-between gap-3 border-b border-border px-5 py-4">
           <div className="min-w-0">
             <p className="font-mono text-xs text-primary">
@@ -274,19 +320,24 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
               id="ticket-detail-title"
               className="mt-1 text-lg font-semibold text-foreground"
             >
-              {detail?.title ?? "Carregando..."}
+              {detail?.title ?? "Carregando…"}
             </h2>
             {detail?.clientName ? (
               <p className="mt-1 text-sm text-muted">{detail.clientName}</p>
+            ) : null}
+            {detail ? (
+              <p className="mt-2 flex">
+                <SlaBadge ticket={detail} />
+              </p>
             ) : null}
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="shrink-0 rounded-lg px-2 py-1 text-sm text-muted hover:bg-background hover:text-foreground"
+            className="flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-background hover:text-foreground"
             aria-label="Fechar"
           >
-            ✕
+            <X className="h-5 w-5" aria-hidden />
           </button>
         </header>
 
@@ -296,7 +347,7 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
             onClick={() => setTab("detalhes")}
             className={`rounded-lg px-3 py-1.5 text-sm font-medium ${
               tab === "detalhes"
-                ? "bg-primary text-white"
+                ? "bg-primary text-on-primary"
                 : "text-foreground/70 hover:bg-background"
             }`}
           >
@@ -304,10 +355,10 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
           </button>
           <button
             type="button"
-            onClick={() => setTab("comentarios")}
+            onClick={() => setTab("comentários")}
             className={`rounded-lg px-3 py-1.5 text-sm font-medium ${
-              tab === "comentarios"
-                ? "bg-primary text-white"
+              tab === "comentários"
+                ? "bg-primary text-on-primary"
                 : "text-foreground/70 hover:bg-background"
             }`}
           >
@@ -322,14 +373,98 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
 
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
           {loadError ? (
-            <p className="text-sm text-danger">{loadError}</p>
+            <ErrorState
+              title={loadError}
+              action={
+                <button
+                  type="button"
+                  onClick={() => void load()}
+                  className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-on-primary hover:bg-primary-hover"
+                >
+                  <RefreshCw className="h-4 w-4" aria-hidden />
+                  Tentar de novo
+                </button>
+              }
+            />
           ) : !detail ? (
-            <p className="text-sm text-muted">Carregando...</p>
+            <LoadingSkeleton rows={5} />
           ) : tab === "detalhes" ? (
             <div className="space-y-5 text-sm text-foreground/90">
-              <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 p-4">
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-amber-900">
-                  Relato do solicitante (nao editavel)
+              {(() => {
+                const requester = {
+                  name: detail.requesterName,
+                  email: detail.requesterEmail,
+                  phone: detail.requesterPhone,
+                  department: detail.requesterDepartment,
+                  role: detail.requesterRole,
+                };
+                if (!requester.name && !requester.email && !requester.phone)
+                  return null;
+                return (
+                  <section
+                    aria-label="Solicitante"
+                    className="rounded-lg border border-border bg-background/60 p-4"
+                  >
+                    <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-muted">
+                      <UserRound className="h-4 w-4 text-primary" aria-hidden />
+                      Solicitante
+                    </h3>
+                    <dl className="mt-2 grid gap-1.5 text-sm sm:grid-cols-2">
+                      {requester.name ? (
+                        <div>
+                          <dt className="sr-only">Nome</dt>
+                          <dd className="font-medium text-foreground">
+                            {requester.name}
+                            {requester.role ? (
+                              <span className="font-normal text-muted">
+                                {" "}
+                                · {requester.role}
+                              </span>
+                            ) : null}
+                          </dd>
+                        </div>
+                      ) : null}
+                      {requester.department ? (
+                        <div>
+                          <dt className="sr-only">Setor</dt>
+                          <dd className="text-muted">{requester.department}</dd>
+                        </div>
+                      ) : null}
+                      {requester.email ? (
+                        <div>
+                          <dt className="sr-only">E-mail</dt>
+                          <dd>
+                            <a
+                              className="inline-flex items-center gap-1.5 text-primary hover:underline"
+                              href={`mailto:${requester.email}`}
+                            >
+                              <Mail className="h-4 w-4" aria-hidden />
+                              {requester.email}
+                            </a>
+                          </dd>
+                        </div>
+                      ) : null}
+                      {requester.phone ? (
+                        <div>
+                          <dt className="sr-only">Telefone</dt>
+                          <dd>
+                            <a
+                              className="inline-flex items-center gap-1.5 text-primary hover:underline"
+                              href={`tel:${requester.phone}`}
+                            >
+                              <Phone className="h-4 w-4" aria-hidden />
+                              {requester.phone}
+                            </a>
+                          </dd>
+                        </div>
+                      ) : null}
+                    </dl>
+                  </section>
+                );
+              })()}
+              <div className="rounded-lg border border-warning/35 bg-warning/10 p-4">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-warning">
+                  Relato do solicitante (não editável)
                 </h3>
                 <p className="mt-2 whitespace-pre-wrap text-foreground">
                   {detail.clientProvidedDescription?.trim() ||
@@ -339,11 +474,11 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
 
               <form className="space-y-4" onSubmit={saveTicketEdits}>
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">
-                  Edicao do chamado
+                  Edição do chamado
                 </h3>
                 <div>
                   <label className="text-xs text-muted" htmlFor="ed-title">
-                    Titulo
+                    Título
                   </label>
                   <input
                     id="ed-title"
@@ -354,7 +489,7 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
                 </div>
                 <div>
                   <label className="text-xs text-muted" htmlFor="ed-int">
-                    Observacoes internas (equipe)
+                    Observações internas (equipe)
                   </label>
                   <textarea
                     id="ed-int"
@@ -362,7 +497,7 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
                     className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
                     value={editInternal}
                     onChange={(e) => setEditInternal(e.target.value)}
-                    placeholder="Notas da equipe; visivel conforme regras do ticket."
+                    placeholder="Notas da equipe; visível conforme regras do chamado."
                   />
                 </div>
                 <div className="grid gap-3 sm:grid-cols-2">
@@ -404,9 +539,9 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
                       onChange={(e) => setEditPriority(e.target.value)}
                     >
                       <option value="low">Baixa</option>
-                      <option value="medium">Media</option>
+                      <option value="medium">Média</option>
                       <option value="high">Alta</option>
-                      <option value="critical">Critica</option>
+                      <option value="critical">Crítica</option>
                     </select>
                   </div>
                 </div>
@@ -449,7 +584,7 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
                 </div>
                 <div>
                   <label className="text-xs text-muted" htmlFor="ed-asg">
-                    Responsavel (analista)
+                    Responsável (analista)
                   </label>
                   <select
                     id="ed-asg"
@@ -471,11 +606,122 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
                 <button
                   type="submit"
                   disabled={saving}
-                  className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-white hover:opacity-95 disabled:opacity-50"
+                  className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-on-primary hover:bg-primary-hover disabled:opacity-50"
                 >
-                  {saving ? "Salvando..." : "Salvar alteracoes"}
+                  {saving ? "Salvando…" : "Salvar alterações"}
                 </button>
               </form>
+
+              {detail.device ? (
+                <section
+                  aria-label="Dispositivo"
+                  className="rounded-lg border border-border bg-background/60 p-4"
+                >
+                  <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-muted">
+                    <MonitorSmartphone className="h-4 w-4 text-primary" aria-hidden />
+                    Dispositivo
+                    <span
+                      className={
+                        detail.device.isOnline
+                          ? "rounded bg-success/12 px-1.5 py-0.5 text-xs font-medium normal-case text-success"
+                          : "rounded bg-background px-1.5 py-0.5 text-xs font-medium normal-case text-muted"
+                      }
+                    >
+                      {detail.device.isOnline ? "Online" : "Offline"}
+                    </span>
+                  </h3>
+                  <dl className="mt-2 grid gap-1.5 text-sm sm:grid-cols-2">
+                    <div>
+                      <dt className="text-xs text-muted">Computador</dt>
+                      <dd className="font-medium text-foreground">
+                        {detail.device.hostname}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-muted">Usuário</dt>
+                      <dd>{detail.device.username || "—"}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-muted">Sistema</dt>
+                      <dd>{detail.device.operatingSystem}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-muted">Último contato</dt>
+                      <dd>
+                        {new Date(detail.device.lastSeenAt).toLocaleString(
+                          "pt-BR",
+                        )}
+                      </dd>
+                    </div>
+                  </dl>
+                </section>
+              ) : null}
+
+              <section
+                aria-label="SLA"
+                className="rounded-lg border border-border bg-background/60 p-4"
+              >
+                <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-muted">
+                  <Timer className="h-4 w-4 text-primary" aria-hidden />
+                  SLA
+                  <SlaBadge ticket={detail} />
+                </h3>
+                <dl className="mt-2 grid gap-1.5 text-sm sm:grid-cols-2">
+                  <div>
+                    <dt className="text-xs text-muted">1ª resposta até</dt>
+                    <dd>
+                      {detail.slaFirstResponseDueAt
+                        ? new Date(
+                            detail.slaFirstResponseDueAt,
+                          ).toLocaleString("pt-BR")
+                        : "—"}
+                      {detail.firstResponseAt
+                        ? ` · respondido em ${new Date(detail.firstResponseAt).toLocaleString("pt-BR")}`
+                        : " · aguardando"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-muted">Resolução até</dt>
+                    <dd>
+                      {detail.slaResolutionDueAt
+                        ? new Date(detail.slaResolutionDueAt).toLocaleString(
+                            "pt-BR",
+                          )
+                        : "—"}
+                      {detail.resolvedAt
+                        ? ` · resolvido em ${new Date(detail.resolvedAt).toLocaleString("pt-BR")}`
+                        : ""}
+                    </dd>
+                  </div>
+                </dl>
+              </section>
+
+              {detail.events && detail.events.length > 0 ? (
+                <section
+                  aria-label="Histórico"
+                  className="rounded-lg border border-border bg-background/60 p-4"
+                >
+                  <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-muted">
+                    <History className="h-4 w-4 text-primary" aria-hidden />
+                    Histórico
+                  </h3>
+                  <ul className="mt-2 space-y-2 text-sm">
+                    {detail.events.map((ev) => (
+                      <li key={ev.id} className="flex flex-wrap gap-x-2">
+                        <span className="text-xs text-muted">
+                          {new Date(ev.createdAt).toLocaleString("pt-BR")}
+                        </span>
+                        <span className="font-medium text-foreground">
+                          {ev.actorName}
+                        </span>
+                        <span className="text-muted">
+                          {ev.details ?? ev.type}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ) : null}
 
               <dl className="grid gap-2 border-t border-border pt-4 text-xs text-muted sm:grid-cols-2">
                 <div>
@@ -492,7 +738,7 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
             <div className="space-y-6">
               <ul className="space-y-4">
                 {detail.comments.length === 0 ? (
-                  <li className="text-sm text-muted">Nenhum comentario ainda.</li>
+                  <li className="text-sm text-muted">Nenhum comentário ainda.</li>
                 ) : (
                   detail.comments.map((c) => (
                     <li
@@ -505,11 +751,11 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
                             {c.authorName}
                           </span>
                           {c.isFromClient ? (
-                            <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-medium uppercase text-sky-800">
+                            <span className="rounded bg-info/12 px-1.5 py-0.5 text-xs font-medium uppercase text-info">
                               Cliente
                             </span>
                           ) : (
-                            <span className="rounded bg-primary/12 px-1.5 py-0.5 text-[10px] font-medium uppercase text-primary">
+                            <span className="rounded bg-primary/12 px-1.5 py-0.5 text-xs font-medium uppercase text-primary">
                               Analista
                             </span>
                           )}
@@ -520,8 +766,8 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
                         <span
                           className={
                             c.isInternalOnly
-                              ? "rounded bg-amber-100 px-1.5 py-0.5 text-amber-900"
-                              : "rounded bg-sky-100 px-1.5 py-0.5 text-sky-800"
+                              ? "rounded bg-warning/12 px-1.5 py-0.5 text-warning"
+                              : "rounded bg-info/12 px-1.5 py-0.5 text-info"
                           }
                         >
                           {c.isInternalOnly
@@ -539,16 +785,22 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
 
               {detail && isTerminalStatus(detail.status) ? (
                 <p className="mt-4 border-t border-border pt-4 text-sm text-muted">
-                  Chamado encerrado: nao e possivel adicionar comentarios nem reabrir o status.
+                  Chamado encerrado: não é possível adicionar comentários nem reabrir o status.
                 </p>
               ) : (
                 <form className="space-y-3 border-t border-border pt-4" onSubmit={submitComment}>
-                  <h3 className="text-sm font-medium text-foreground">Novo comentario</h3>
+                  <label
+                    htmlFor="ticket-comment-body"
+                    className="text-sm font-medium text-foreground"
+                  >
+                    Novo comentário
+                  </label>
                   <textarea
+                    id="ticket-comment-body"
                     required
                     rows={4}
                     className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted"
-                    placeholder="Escreva o comentario..."
+                    placeholder="Escreva o comentário..."
                     value={commentBody}
                     onChange={(e) => setCommentBody(e.target.value)}
                   />
@@ -565,7 +817,7 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
                       <span>
                         <span className="font-medium text-foreground">Cliente e analistas</span>
                         <span className="block text-xs text-muted">
-                          Visivel para a empresa (cliente) e para a equipe interna.
+                          Visível para a empresa (cliente) e para a equipe interna.
                         </span>
                       </span>
                     </label>
@@ -580,7 +832,7 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
                       <span>
                         <span className="font-medium text-foreground">Somente analistas</span>
                         <span className="block text-xs text-muted">
-                          Nota interna; o cliente nao ve este comentario.
+                          Nota interna; o cliente não vê este comentário.
                         </span>
                       </span>
                     </label>
@@ -588,9 +840,9 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-white hover:opacity-95 disabled:opacity-50"
+                    className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-on-primary hover:bg-primary-hover disabled:opacity-50"
                   >
-                    {submitting ? "Enviando..." : "Publicar comentario"}
+                    {submitting ? "Enviando…" : "Publicar comentário"}
                   </button>
                 </form>
               )}
@@ -601,21 +853,31 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
         <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border px-5 py-3">
           <button
             type="button"
-            onClick={() => void deleteTicket()}
+            onClick={() => setConfirmDelete(true)}
             disabled={deleting || !detail}
             className="rounded-lg border border-danger/50 bg-danger/10 px-4 py-2 text-sm font-medium text-danger hover:bg-danger/15 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {deleting ? "Excluindo..." : "Excluir chamado"}
+            <Trash2 className="h-4 w-4" aria-hidden />
+            Excluir chamado
           </button>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-border px-4 py-2 text-sm text-foreground/80 hover:bg-background"
+            className="min-h-10 rounded-lg border border-border px-4 py-2 text-sm text-foreground/80 hover:bg-background"
           >
             Fechar
           </button>
         </footer>
       </div>
+      <ConfirmDialog
+        open={confirmDelete}
+        title="Excluir este chamado?"
+        description="O chamado, os comentários e o histórico serão apagados permanentemente. Essa ação não pode ser desfeita."
+        confirmLabel="Excluir chamado"
+        busy={deleting}
+        onConfirm={() => void deleteTicket()}
+        onCancel={() => setConfirmDelete(false)}
+      />
     </div>
   );
 }

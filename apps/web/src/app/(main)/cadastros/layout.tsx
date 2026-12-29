@@ -9,7 +9,7 @@ export default function CadastrosLayout({
     <>
       <AppHeader
         title="Cadastros"
-        subtitle="Dados mestres do VisoHelp (entrega incremental)."
+        subtitle="Clientes e analistas da sua operação."
       />
       <div className="flex-1">{children}</div>
     </>
