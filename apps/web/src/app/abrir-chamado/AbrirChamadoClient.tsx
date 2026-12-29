@@ -11,6 +11,18 @@ import {
 import { getApiBase } from "@/lib/api-base";
 import { showToast } from "@/lib/toast";
 import { clearVisoHelpPortalAgentBrowserData } from "@/lib/visohelp-portal-storage";
+import {
+  clearRequesterAccess,
+  isRequesterTokenError,
+  loadRequesterAccess,
+  portalAuthParams,
+  readApiError,
+  requestRequesterAccess,
+  saveRequesterAccess,
+  type PortalAuth,
+  type StoredRequesterAccess,
+} from "@/lib/portal-access";
+import { unwrapPaged } from "@/lib/pagination";
 
 type ClientInfo = { id: string; name: string; publicCode: string };
 
@@ -60,9 +72,13 @@ function storageFirstTicketKey(publicCode: string) {
 
 function clearPortalStorageForCode(publicCode: string) {
   try {
+    // Perfil e token vivem so na sessao da aba; o perfil legado em
+    // localStorage (ultimo solicitante) e apagado para nao vazar.
     localStorage.removeItem(storageProfileKey(publicCode));
     localStorage.removeItem(storageFirstTicketKey(publicCode));
+    sessionStorage.removeItem(storageProfileKey(publicCode));
     sessionStorage.removeItem(storageEmailKey(publicCode));
+    clearRequesterAccess(publicCode);
   } catch {
     /* ignore */
   }
@@ -106,7 +122,8 @@ function getFirstTicketDoneFromStorage(
     if (raw === "0") return false;
     if (agentKeyInUrl.trim().length > 0) return false;
     return (
-      parseStoredProfile(localStorage.getItem(storageProfileKey(code))) !== null
+      parseStoredProfile(sessionStorage.getItem(storageProfileKey(code))) !==
+      null
     );
   } catch {
     return false;
@@ -142,8 +159,18 @@ export function AbrirChamadoClient() {
   );
   const [firstTicketDone, setFirstTicketDone] = useState(false);
 
-  const [trackerEmail, setTrackerEmail] = useState("");
+  const [access, setAccess] = useState<StoredRequesterAccess | null>(null);
+  const [accessEmail, setAccessEmail] = useState("");
+  const [accessCode, setAccessCode] = useState("");
+  const [accessStep, setAccessStep] = useState<"email" | "code">("email");
+  const [accessBusy, setAccessBusy] = useState(false);
+  const [accessMessage, setAccessMessage] = useState<string | null>(null);
+  const [accessError, setAccessError] = useState<string | null>(null);
+  const [showAccessPanel, setShowAccessPanel] = useState(false);
   const [myTickets, setMyTickets] = useState<PublicMyTicketItem[] | null>(null);
+  const [myTicketsTotal, setMyTicketsTotal] = useState(0);
+  const [myTicketsPage, setMyTicketsPage] = useState(1);
+  const [myTicketsError, setMyTicketsError] = useState<string | null>(null);
   const [myTicketsLoading, setMyTicketsLoading] = useState(false);
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
   const [detail, setDetail] = useState<PublicTicketDetail | null>(null);
@@ -208,7 +235,16 @@ export function AbrirChamadoClient() {
       setRequesterPhone("");
       setRequesterDepartment("");
       setRequesterRole("");
-      setTrackerEmail("");
+      setAccess(null);
+      setAccessEmail("");
+      setAccessCode("");
+      setAccessStep("email");
+      setAccessMessage(null);
+      setAccessError(null);
+      setMyTickets(null);
+      setMyTicketsError(null);
+      setSelectedTicketId(null);
+      setDetail(null);
       setTitle("");
       setMessage("");
       if (typeof window !== "undefined") {
@@ -236,7 +272,16 @@ export function AbrirChamadoClient() {
       setRequesterPhone("");
       setRequesterDepartment("");
       setRequesterRole("");
-      setTrackerEmail("");
+      setAccess(null);
+      setAccessEmail("");
+      setAccessCode("");
+      setAccessStep("email");
+      setAccessMessage(null);
+      setAccessError(null);
+      setMyTickets(null);
+      setMyTicketsError(null);
+      setSelectedTicketId(null);
+      setDetail(null);
       setTitle("");
       setMessage("");
       if (typeof window !== "undefined") {
@@ -270,7 +315,16 @@ export function AbrirChamadoClient() {
       setRequesterPhone("");
       setRequesterDepartment("");
       setRequesterRole("");
-      setTrackerEmail("");
+      setAccess(null);
+      setAccessEmail("");
+      setAccessCode("");
+      setAccessStep("email");
+      setAccessMessage(null);
+      setAccessError(null);
+      setMyTickets(null);
+      setMyTicketsError(null);
+      setSelectedTicketId(null);
+      setDetail(null);
       setTitle("");
       setMessage("");
     } catch {
@@ -295,7 +349,16 @@ export function AbrirChamadoClient() {
         setRequesterPhone("");
         setRequesterDepartment("");
         setRequesterRole("");
-        setTrackerEmail("");
+        setAccess(null);
+        setAccessEmail("");
+      setAccessCode("");
+      setAccessStep("email");
+      setAccessMessage(null);
+      setAccessError(null);
+      setMyTickets(null);
+      setMyTicketsError(null);
+      setSelectedTicketId(null);
+      setDetail(null);
         setTitle("");
         setMessage("");
       }
@@ -311,11 +374,19 @@ export function AbrirChamadoClient() {
     const k = agentKeyFromUrl.trim();
     let profile: SavedRequesterProfile | null = null;
     try {
-      profile = parseStoredProfile(localStorage.getItem(storageProfileKey(code)));
+      // Perfil so da sessao atual; apaga o legado em localStorage para o
+      // proximo usuario do PC nao ver os dados do ultimo solicitante.
+      localStorage.removeItem(storageProfileKey(code));
+      profile = parseStoredProfile(
+        sessionStorage.getItem(storageProfileKey(code)),
+      );
     } catch {
       /* ignore */
     }
     setFirstTicketDone(getFirstTicketDoneFromStorage(code, k));
+    const storedAccess = loadRequesterAccess(code);
+    setAccess(storedAccess);
+    if (storedAccess) setAccessEmail(storedAccess.email);
     if (profile) {
       setSavedProfile(profile);
       setRequesterName(profile.name);
@@ -323,160 +394,138 @@ export function AbrirChamadoClient() {
       setRequesterPhone(profile.phone);
       setRequesterDepartment(profile.department);
       setRequesterRole(profile.role);
-      setTrackerEmail(profile.email);
-      try {
-        sessionStorage.setItem(storageEmailKey(code), profile.email);
-      } catch {
-        /* ignore */
-      }
+      if (!storedAccess) setAccessEmail(profile.email);
       return;
     }
     setSavedProfile(null);
-    try {
-      const emailOnly = sessionStorage.getItem(storageEmailKey(code));
-      if (emailOnly) setTrackerEmail(emailOnly);
-    } catch {
-      /* ignore */
-    }
   }, [publicCode, agentKeyFromUrl]);
 
-  /** Preenche campos a partir da API; nao grava perfil nem ativa modo compacto ate o primeiro POST. */
-  useEffect(() => {
-    const code = publicCode.trim().toUpperCase();
-    const k = agentKeyFromUrl.trim();
-    if (code.length < 3 || !k || !clientInfo) return;
-    if (getFirstTicketDoneFromStorage(code, k)) return;
-    let cancelled = false;
-    void (async () => {
-      try {
-        const api = getApiBase();
-        const res = await fetch(
-          `${api}/api/v1/public/requester-profile?code=${encodeURIComponent(code)}&agentKey=${encodeURIComponent(k)}`,
-          { method: "GET", cache: "no-store" }
-        );
-        if (!res.ok || cancelled) return;
-        const json = (await res.json()) as {
-          name: string;
-          email: string;
-          phone: string | null;
-          department: string | null;
-          role: string | null;
-        };
-        const prof: SavedRequesterProfile = {
-          name: json.name,
-          email: json.email,
-          phone: json.phone ?? "",
-          department: json.department ?? "",
-          role: json.role ?? "",
-        };
-        if (cancelled) return;
-        setRequesterName(prof.name);
-        setRequesterEmail(prof.email);
-        setRequesterPhone(prof.phone);
-        setRequesterDepartment(prof.department);
-        setRequesterRole(prof.role);
-        setTrackerEmail(prof.email);
-        try {
-          sessionStorage.setItem(storageEmailKey(code), prof.email);
-        } catch {
-          /* ignore */
-        }
-      } catch {
-        /* ignore */
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [publicCode, agentKeyFromUrl, clientInfo]);
+  // Sem prefill via /public/requester-profile: ele devolve o solicitante do
+  // ultimo chamado do dispositivo, o que vazaria dados de outra pessoa num
+  // PC compartilhado. Quem ja abriu chamado pede o codigo pelo e-mail.
 
   const agentKey = agentKeyFromUrl.trim();
   const compactMode = savedProfile !== null && firstTicketDone;
+  const portalAuth: PortalAuth = {
+    agentKey,
+    requesterToken: access?.token ?? null,
+  };
+  const canListTickets = Boolean(agentKey || access);
 
-  const fetchMyTickets = useCallback(async () => {
-    const code = publicCode.trim().toUpperCase();
-    const email = trackerEmail.trim();
-    if (!code) return;
-    if (!agentKey && (!email || !email.includes("@"))) {
-      showToast({
-        title:
-          "Abra pelo atalho VisoHelp neste PC ou informe o e-mail do solicitante (aba Novo chamado).",
-        variant: "error",
-      });
-      return;
-    }
-    setMyTicketsLoading(true);
-    setMyTickets(null);
-    try {
-      const api = getApiBase();
-      const params = new URLSearchParams({ code });
-      if (agentKey) params.set("agentKey", agentKey);
-      if (email) params.set("email", email);
-      const res = await fetch(
-        `${api}/api/v1/public/my-tickets?${params.toString()}`,
-        { method: "GET", cache: "no-store" }
-      );
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        const err =
-          typeof json === "object" && json && "error" in json
-            ? String((json as { error: string }).error)
-            : "Não foi possível carregar os chamados.";
-        showToast({ title: err, variant: "error" });
-        return;
-      }
-      setMyTickets(json as PublicMyTicketItem[]);
+  /** Codigo vencido/invalido: derruba o acesso e volta ao passo do e-mail. */
+  const expireAccess = useCallback(
+    (message: string) => {
+      const code = publicCode.trim().toUpperCase();
+      if (code) clearRequesterAccess(code);
+      setAccess(null);
+      setAccessCode("");
+      setAccessStep("email");
+      setAccessMessage(null);
+      setAccessError(message);
+      setShowAccessPanel(true);
+      setMyTickets(null);
+      setSelectedTicketId(null);
+      setDetail(null);
+    },
+    [publicCode],
+  );
+
+  const fetchMyTickets = useCallback(
+    async (
+      page = 1,
+      authOverride?: PortalAuth,
+    ): Promise<boolean> => {
+      const code = publicCode.trim().toUpperCase();
+      const auth = authOverride ?? portalAuth;
+      if (!code || (!auth.agentKey && !auth.requesterToken)) return false;
+      setMyTicketsLoading(true);
+      if (page === 1) setMyTicketsError(null);
       try {
-        if (email) sessionStorage.setItem(storageEmailKey(code), email);
+        const params = portalAuthParams(code, auth);
+        params.set("page", String(page));
+        params.set("pageSize", "20");
+        const res = await fetch(
+          `${getApiBase()}/api/v1/public/my-tickets?${params.toString()}`,
+          { method: "GET", cache: "no-store" },
+        );
+        if (!res.ok) {
+          const err = await readApiError(
+            res,
+            "Não foi possível carregar os chamados.",
+          );
+          if (auth.requesterToken && !auth.agentKey && isRequesterTokenError(err)) {
+            expireAccess(
+              "Seu código de acesso expirou ou não confere. Peça um novo pelo e-mail.",
+            );
+          } else {
+            setMyTicketsError(err);
+          }
+          return false;
+        }
+        const paged = unwrapPaged<PublicMyTicketItem>(await res.json());
+        setMyTicketsTotal(paged.total);
+        setMyTicketsPage(paged.page);
+        setMyTickets((prev) =>
+          page > 1 && prev ? [...prev, ...paged.items] : paged.items,
+        );
+        return true;
       } catch {
-        /* ignore */
+        setMyTicketsError(
+          "Não foi possível conectar. Confira sua conexão e tente de novo.",
+        );
+        return false;
+      } finally {
+        setMyTicketsLoading(false);
       }
-    } catch {
-      showToast({ title: "Não foi possível conectar. Confira sua conexão e tente de novo.", variant: "error" });
-    } finally {
-      setMyTicketsLoading(false);
-    }
-  }, [publicCode, agentKey, trackerEmail]);
+    },
+    // portalAuth e derivado de agentKey/access; deps explicitas abaixo.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [publicCode, agentKey, access, expireAccess],
+  );
 
   const fetchDetail = useCallback(
     async (ticketId: string) => {
       const code = publicCode.trim().toUpperCase();
-      const email = trackerEmail.trim();
-      if (!code) return;
-      if (!agentKey && (!email || !email.includes("@"))) return;
+      if (!code || !canListTickets) return;
       setDetailLoading(true);
       setDetail(null);
       try {
-        const api = getApiBase();
-        const params = new URLSearchParams({ code });
-        if (agentKey) params.set("agentKey", agentKey);
-        if (email) params.set("email", email);
+        const params = portalAuthParams(code, portalAuth);
         const res = await fetch(
-          `${api}/api/v1/public/tickets/${ticketId}?${params.toString()}`,
-          { method: "GET", cache: "no-store" }
+          `${getApiBase()}/api/v1/public/tickets/${ticketId}?${params.toString()}`,
+          { method: "GET", cache: "no-store" },
         );
         if (res.status === 404) {
           showToast({ title: "Chamado não encontrado.", variant: "error" });
           setSelectedTicketId(null);
           return;
         }
-        const json = await res.json().catch(() => ({}));
         if (!res.ok) {
-          const err =
-            typeof json === "object" && json && "error" in json
-              ? String((json as { error: string }).error)
-              : "Não foi possível carregar o chamado.";
-          showToast({ title: err, variant: "error" });
+          const err = await readApiError(
+            res,
+            "Não foi possível carregar o chamado.",
+          );
+          if (access && !agentKey && isRequesterTokenError(err)) {
+            expireAccess(
+              "Seu código de acesso expirou ou não confere. Peça um novo pelo e-mail.",
+            );
+          } else {
+            showToast({ title: err, variant: "error" });
+          }
           return;
         }
-        setDetail(json as PublicTicketDetail);
+        setDetail((await res.json()) as PublicTicketDetail);
       } catch {
-        showToast({ title: "Não foi possível conectar. Confira sua conexão e tente de novo.", variant: "error" });
+        showToast({
+          title: "Não foi possível conectar. Confira sua conexão e tente de novo.",
+          variant: "error",
+        });
       } finally {
         setDetailLoading(false);
       }
     },
-    [publicCode, agentKey, trackerEmail]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [publicCode, agentKey, access, canListTickets, expireAccess],
   );
 
   useEffect(() => {
@@ -490,32 +539,118 @@ export function AbrirChamadoClient() {
 
   useEffect(() => {
     if (tab !== "meus" || !clientInfo || selectedTicketId) return;
-    if (!agentKey && (!trackerEmail.trim() || !trackerEmail.includes("@")))
-      return;
-    void fetchMyTickets();
-  }, [tab, agentKey, clientInfo, selectedTicketId, trackerEmail, fetchMyTickets]);
+    if (!canListTickets || myTickets !== null || myTicketsError) return;
+    void fetchMyTickets(1);
+  }, [
+    tab,
+    clientInfo,
+    selectedTicketId,
+    canListTickets,
+    myTickets,
+    myTicketsError,
+    fetchMyTickets,
+  ]);
 
-  const refreshMyTicketsSilent = useCallback(async () => {
+  async function requestAccessCode(e: React.FormEvent) {
+    e.preventDefault();
     const code = publicCode.trim().toUpperCase();
-    const email = trackerEmail.trim();
-    if (!code) return;
-    if (!agentKey && (!email || !email.includes("@"))) return;
-    try {
-      const api = getApiBase();
-      const params = new URLSearchParams({ code });
-      if (agentKey) params.set("agentKey", agentKey);
-      if (email) params.set("email", email);
-      const res = await fetch(
-        `${api}/api/v1/public/my-tickets?${params.toString()}`,
-        { method: "GET", cache: "no-store" }
-      );
-      if (!res.ok) return;
-      const json = (await res.json()) as PublicMyTicketItem[];
-      setMyTickets(json);
-    } catch {
-      /* ignore */
+    const email = accessEmail.trim();
+    if (!code || !email.includes("@")) {
+      setAccessError("Informe o e-mail usado nos seus chamados.");
+      return;
     }
-  }, [publicCode, agentKey, trackerEmail]);
+    setAccessBusy(true);
+    setAccessError(null);
+    setAccessMessage(null);
+    try {
+      const result = await requestRequesterAccess(code, email);
+      if (!result.ok) {
+        setAccessError(result.message);
+        return;
+      }
+      // Resposta generica de proposito: nao revela se o e-mail existe.
+      setAccessMessage(
+        "Se esse e-mail estiver cadastrado neste cliente, enviamos um código de acesso para ele (vale 24 horas). Confira a caixa de entrada e o spam.",
+      );
+      setAccessStep("code");
+      if (result.devToken) {
+        // So em ambiente de desenvolvimento o backend devolve o codigo.
+        setAccessCode(result.devToken);
+        setAccessMessage(
+          "Ambiente de desenvolvimento: código preenchido automaticamente abaixo.",
+        );
+      }
+    } finally {
+      setAccessBusy(false);
+    }
+  }
+
+  async function enterWithAccessCode(e: React.FormEvent) {
+    e.preventDefault();
+    const code = publicCode.trim().toUpperCase();
+    const token = accessCode.trim();
+    if (!code || !token) {
+      setAccessError("Cole o código recebido por e-mail.");
+      return;
+    }
+    setAccessBusy(true);
+    setAccessError(null);
+    try {
+      const ok = await fetchMyTickets(1, {
+        agentKey: "",
+        requesterToken: token,
+      });
+      if (!ok) {
+        // fetchMyTickets ja tratou expiracao; se sobrou erro de lista, e o codigo.
+        setAccessError((prev) =>
+          prev ??
+          "Código inválido ou expirado. Confira o código ou peça um novo pelo e-mail.",
+        );
+        setMyTicketsError(null);
+        setAccessStep("code");
+        setShowAccessPanel(true);
+        return;
+      }
+      setAccess(saveRequesterAccess(code, token, accessEmail));
+      if (agentKey) void fetchMyTickets(1, { agentKey, requesterToken: token });
+      setAccessCode("");
+      setAccessMessage(null);
+      setShowAccessPanel(false);
+      showToast({ title: "Acesso liberado aos seus chamados.", variant: "success" });
+    } finally {
+      setAccessBusy(false);
+    }
+  }
+
+  /** Sai do acesso por codigo e limpa o perfil da sessao (PC compartilhado). */
+  function signOutRequester() {
+    const code = publicCode.trim().toUpperCase();
+    if (code) {
+      clearRequesterAccess(code);
+      try {
+        sessionStorage.removeItem(storageProfileKey(code));
+        sessionStorage.removeItem(storageEmailKey(code));
+      } catch {
+        /* ignore */
+      }
+    }
+    setAccess(null);
+    setAccessCode("");
+    setAccessStep("email");
+    setAccessMessage(null);
+    setAccessError(null);
+    setShowAccessPanel(false);
+    setSavedProfile(null);
+    setRequesterName("");
+    setRequesterEmail("");
+    setRequesterPhone("");
+    setRequesterDepartment("");
+    setRequesterRole("");
+    setMyTickets(null);
+    setMyTicketsError(null);
+    setSelectedTicketId(null);
+    setDetail(null);
+  }
 
   async function sendReply(e: React.FormEvent) {
     e.preventDefault();
@@ -526,21 +661,19 @@ export function AbrirChamadoClient() {
       showToast({ title: "Escreva uma mensagem.", variant: "error" });
       return;
     }
-    const code = publicCode.trim().toUpperCase();
-    const email = trackerEmail.trim();
-    if (!agentKey && (!email || !email.includes("@"))) {
+    if (!canListTickets) {
       showToast({
         title:
-          "Use o atalho VisoHelp neste PC ou abra a aba Novo chamado para identificar o solicitante.",
+          "Use o atalho VisoHelp neste PC ou peça o código de acesso pelo seu e-mail.",
         variant: "error",
       });
       return;
     }
     setReplySending(true);
     try {
-      const api = getApiBase();
+      const code = publicCode.trim().toUpperCase();
       const res = await fetch(
-        `${api}/api/v1/public/tickets/${selectedTicketId}/comments`,
+        `${getApiBase()}/api/v1/public/tickets/${selectedTicketId}/comments`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -548,25 +681,33 @@ export function AbrirChamadoClient() {
             publicCode: code,
             body: text,
             agentKey: agentKey || null,
-            requesterEmail: email || null,
+            requesterToken: access?.token ?? null,
           }),
-        }
+        },
       );
-      const json = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const err =
-          typeof json === "object" && json && "error" in json
-            ? String((json as { error: string }).error)
-            : "Não foi possível enviar a resposta.";
-        showToast({ title: err, variant: "error" });
+        const err = await readApiError(
+          res,
+          "Não foi possível enviar a resposta.",
+        );
+        if (access && !agentKey && isRequesterTokenError(err)) {
+          expireAccess(
+            "Seu código de acesso expirou ou não confere. Peça um novo pelo e-mail para responder.",
+          );
+        } else {
+          showToast({ title: err, variant: "error" });
+        }
         return;
       }
       setReplyBody("");
       showToast({ title: "Mensagem enviada.", variant: "success" });
       await fetchDetail(selectedTicketId);
-      void refreshMyTicketsSilent();
+      void fetchMyTickets(1);
     } catch {
-      showToast({ title: "Não foi possível conectar. Confira sua conexão e tente de novo.", variant: "error" });
+      showToast({
+        title: "Não foi possível conectar. Confira sua conexão e tente de novo.",
+        variant: "error",
+      });
     } finally {
       setReplySending(false);
     }
@@ -574,7 +715,9 @@ export function AbrirChamadoClient() {
 
   function persistProfile(code: string, p: SavedRequesterProfile) {
     try {
-      localStorage.setItem(storageProfileKey(code), JSON.stringify(p));
+      // Perfil so na sessao da aba (nao vaza p/ proximo usuario do PC);
+      // a flag de primeiro chamado nao guarda dado pessoal.
+      sessionStorage.setItem(storageProfileKey(code), JSON.stringify(p));
       localStorage.setItem(storageFirstTicketKey(code), "1");
     } catch {
       /* ignore */
@@ -586,12 +729,7 @@ export function AbrirChamadoClient() {
     setRequesterPhone(p.phone);
     setRequesterDepartment(p.department);
     setRequesterRole(p.role);
-    setTrackerEmail(p.email);
-    try {
-      sessionStorage.setItem(storageEmailKey(code), p.email);
-    } catch {
-      /* ignore */
-    }
+    setAccessEmail(p.email);
   }
 
   async function onSubmit(e: React.FormEvent) {
@@ -664,6 +802,16 @@ export function AbrirChamadoClient() {
       setTitle("");
       setMessage("");
       persistProfile(code, prof);
+      setMyTickets(null);
+      setMyTicketsError(null);
+      if (!agentKey && !access) {
+        setAccessStep("email");
+        setAccessError(null);
+        setAccessMessage(
+          "Para acompanhar e responder seus chamados aqui, peça o código de acesso: ele vai para o e-mail que você acabou de informar.",
+        );
+        setShowAccessPanel(true);
+      }
       setTab("meus");
     } catch {
       showToast({ title: "Não foi possível conectar. Confira sua conexão e tente de novo.", variant: "error" });
@@ -696,10 +844,8 @@ export function AbrirChamadoClient() {
       <p className="mb-4 text-sm text-muted">
         {" "}
         {compactMode
-          ? agentKey
-            ? "Seus dados estão registrados; basta título e mensagem para novos chamados."
-            : "Seus dados estão neste navegador; basta título e mensagem para novos chamados."
-          : "Preencha seus dados e conte o problema. Não é necessário login."}
+            ? "Seus dados estão nesta sessão; basta título e mensagem para novos chamados."
+            : "Preencha seus dados e conte o problema. Não é necessário login."}
       </p>
 
       <div className="mb-6 flex gap-2 rounded-lg border border-border bg-surface p-1">
@@ -728,6 +874,23 @@ export function AbrirChamadoClient() {
           Meus chamados
         </button>
       </div>
+
+      {tab === "novo" && compactMode && savedProfile && (
+        <div className="mb-4 flex flex-wrap items-center gap-2 text-sm">
+          <span className="rounded-lg border border-border bg-surface px-3 py-1.5 text-muted">
+            Abrindo como{" "}
+            <strong className="text-foreground">{savedProfile.name}</strong> (
+            {savedProfile.email})
+          </span>
+          <button
+            type="button"
+            onClick={signOutRequester}
+            className="min-h-10 rounded-lg border border-border bg-surface px-3 py-1.5 font-medium text-foreground transition hover:bg-background"
+          >
+            Não sou eu / trocar solicitante
+          </button>
+        </div>
+      )}
 
       {tab === "novo" && (
         <form onSubmit={onSubmit} className="space-y-4">
@@ -864,24 +1027,147 @@ export function AbrirChamadoClient() {
             </div>
           )}
           <p className="text-sm text-muted">
-            {agentKey ? (
+            {agentKey && access ? (
               <>
-                Chamados abertos neste computador (atalho VisoHelp). Use{" "}
-                <strong>Atualizar lista</strong> para recarregar.
+                Chamados deste computador e do seu e-mail ({access.email}).
               </>
-            ) : savedProfile || trackerEmail.trim().includes("@") ? (
+            ) : agentKey ? (
               <>
-                Chamados associados ao seu e-mail neste navegador (o mesmo do
-                primeiro registro).
+                Chamados abertos neste computador (atalho VisoHelp). Para ver
+                também os chamados do seu e-mail, peça o código de acesso.
               </>
+            ) : access ? (
+              <>Chamados do seu e-mail ({access.email}) nesta sessão.</>
             ) : (
               <>
-                Abra um chamado em <strong>Novo chamado</strong> para registrar seus dados
-                neste navegador, ou use o atalho <strong>VisoHelp</strong> neste PC. Depois
-                disso, a lista aqui usa sempre o mesmo e-mail.
+                Para ver e responder seus chamados, peça o código de acesso
+                pelo e-mail usado na abertura — ou use o atalho{" "}
+                <strong>VisoHelp</strong> neste PC. Só digitar o e-mail não
+                libera a lista (proteção contra ver chamado de outra pessoa).
               </>
             )}
           </p>
+          {access && (
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <span className="rounded-lg border border-border bg-surface px-3 py-1.5 text-muted">
+                Acessando como{" "}
+                <strong className="text-foreground">{access.email}</strong>
+              </span>
+              <button
+                type="button"
+                onClick={signOutRequester}
+                className="min-h-10 rounded-lg border border-border bg-surface px-3 py-1.5 font-medium text-foreground transition hover:bg-background"
+              >
+                Sair / trocar solicitante
+              </button>
+            </div>
+          )}
+          {!access && agentKey && !showAccessPanel && (
+            <button
+              type="button"
+              onClick={() => setShowAccessPanel(true)}
+              className="min-h-10 rounded-lg border border-border bg-surface px-4 py-2 text-sm font-semibold text-foreground transition hover:bg-background"
+            >
+              Ver também chamados do meu e-mail
+            </button>
+          )}
+          {!access && (!agentKey || showAccessPanel) && clientInfo && (
+            <div className="space-y-3 rounded-xl border border-border bg-surface p-4">
+              <h2 className="text-sm font-semibold text-foreground">
+                Acessar com código do e-mail
+              </h2>
+              {accessMessage && (
+                <p className="text-sm text-muted" role="status">
+                  {accessMessage}
+                </p>
+              )}
+              {accessError && (
+                <p className="text-sm text-danger" role="alert">
+                  {accessError}
+                </p>
+              )}
+              {accessStep === "email" ? (
+                <form onSubmit={requestAccessCode} className="space-y-3">
+                  <div>
+                    <label
+                      className="mb-1 block text-xs font-medium uppercase text-muted"
+                      htmlFor="portal-acesso-email"
+                    >
+                      E-mail do solicitante
+                    </label>
+                    <input
+                      id="portal-acesso-email"
+                      type="email"
+                      required
+                      maxLength={200}
+                      autoComplete="email"
+                      className="min-h-10 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground outline-none ring-primary focus:ring-2"
+                      value={accessEmail}
+                      onChange={(e) => setAccessEmail(e.target.value)}
+                      placeholder="voce@empresa.com.br"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={accessBusy}
+                    className="w-full rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-on-primary shadow-sm transition hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {accessBusy ? "Enviando…" : "Receber código por e-mail"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAccessStep("code");
+                      setAccessError(null);
+                    }}
+                    className="text-sm font-medium text-primary hover:underline"
+                  >
+                    Já tenho um código
+                  </button>
+                </form>
+              ) : (
+                <form onSubmit={enterWithAccessCode} className="space-y-3">
+                  <div>
+                    <label
+                      className="mb-1 block text-xs font-medium uppercase text-muted"
+                      htmlFor="portal-acesso-codigo"
+                    >
+                      Código recebido por e-mail
+                    </label>
+                    <input
+                      id="portal-acesso-codigo"
+                      required
+                      autoComplete="one-time-code"
+                      className="min-h-10 w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-sm text-foreground outline-none ring-primary focus:ring-2"
+                      value={accessCode}
+                      onChange={(e) => setAccessCode(e.target.value)}
+                      placeholder="Cole o código aqui"
+                    />
+                    <p className="mt-1 text-xs text-muted">
+                      O código vale 24 horas e fica só nesta aba do navegador.
+                    </p>
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={accessBusy}
+                    className="w-full rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-on-primary shadow-sm transition hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {accessBusy ? "Conferindo…" : "Entrar e ver meus chamados"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAccessStep("email");
+                      setAccessError(null);
+                    }}
+                    className="text-sm font-medium text-primary hover:underline"
+                  >
+                    Pedir um novo código
+                  </button>
+                </form>
+              )}
+            </div>
+          )}
           {!selectedTicketId && (
             <>
               {loadingClient && (
@@ -892,25 +1178,36 @@ export function AbrirChamadoClient() {
                   Não reconhecemos o código da empresa. Confira o link ou fale com o suporte.
                 </p>
               )}
-              {clientInfo &&
-                (agentKey ||
-                  savedProfile ||
-                  trackerEmail.trim().includes("@")) && (
-                  <div className="space-y-2">
-                    <button
-                      type="button"
-                      onClick={() => void fetchMyTickets()}
-                      disabled={
-                        myTicketsLoading ||
-                        (!agentKey &&
-                          (!trackerEmail.trim() || !trackerEmail.includes("@")))
-                      }
-                      className="rounded-lg border border-border bg-surface px-4 py-2.5 text-sm font-semibold text-foreground transition hover:bg-background disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      {myTicketsLoading ? "Atualizando…" : "Atualizar lista"}
-                    </button>
-                  </div>
-                )}
+              {clientInfo && canListTickets && (
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    onClick={() => void fetchMyTickets(1)}
+                    disabled={myTicketsLoading}
+                    className="rounded-lg border border-border bg-surface px-4 py-2.5 text-sm font-semibold text-foreground transition hover:bg-background disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {myTicketsLoading ? "Atualizando…" : "Atualizar lista"}
+                  </button>
+                </div>
+              )}
+              {myTicketsError && !myTicketsLoading && (
+                <div
+                  className="rounded-xl border border-danger/40 bg-danger/10 px-4 py-4 text-sm"
+                  role="alert"
+                >
+                  <p className="font-medium text-danger">{myTicketsError}</p>
+                  <button
+                    type="button"
+                    onClick={() => void fetchMyTickets(1)}
+                    className="mt-3 min-h-10 rounded-lg border border-border bg-surface px-4 py-2 font-semibold text-foreground transition hover:bg-background"
+                  >
+                    Tentar de novo
+                  </button>
+                </div>
+              )}
+              {myTicketsLoading && myTickets === null && (
+                <p className="text-sm text-muted">Carregando seus chamados…</p>
+              )}
               {myTickets && myTickets.length === 0 && !myTicketsLoading && (
                 <div className="rounded-xl border border-dashed border-border bg-surface px-4 py-8 text-center">
                   <p className="text-sm font-semibold text-foreground">
@@ -974,6 +1271,18 @@ export function AbrirChamadoClient() {
                     </tbody>
                   </table>
                 </div>
+              )}
+              {myTickets && myTickets.length < myTicketsTotal && (
+                <button
+                  type="button"
+                  onClick={() => void fetchMyTickets(myTicketsPage + 1)}
+                  disabled={myTicketsLoading}
+                  className="min-h-10 rounded-lg border border-border bg-surface px-4 py-2 text-sm font-semibold text-foreground transition hover:bg-background disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {myTicketsLoading
+                    ? "Carregando…"
+                    : `Carregar mais (${myTickets.length} de ${myTicketsTotal})`}
+                </button>
               )}
             </>
           )}
