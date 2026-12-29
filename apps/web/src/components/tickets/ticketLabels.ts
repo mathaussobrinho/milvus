@@ -164,3 +164,42 @@ export function isTerminalStatus(status: string): boolean {
 export function shortTicketId(id: string): string {
   return id.slice(0, 8).toUpperCase();
 }
+
+export type SlaProgress = { percent: number; tone: "danger" | "warning" | "success" | "muted" };
+
+/**
+ * Quanto do prazo de SLA já foi consumido (0–100), do createdAt até o
+ * prazo mais próximo (1ª resposta ou resolução). Alimenta a barra do card.
+ */
+export function slaProgress(
+  ticket: SlaFields & { createdAt: string },
+  now: Date = new Date(),
+): SlaProgress | null {
+  if (isTerminalStatus(ticket.status)) return null;
+  const dues = [
+    !ticket.firstResponseAt ? ticket.slaFirstResponseDueAt : null,
+    !ticket.resolvedAt ? ticket.slaResolutionDueAt : null,
+  ]
+    .filter((d): d is string => Boolean(d))
+    .map((d) => new Date(d).getTime())
+    .filter((t) => !Number.isNaN(t));
+  if (dues.length === 0) return ticket.slaBreached ? { percent: 100, tone: "danger" } : null;
+  const due = Math.min(...dues);
+  const start = new Date(ticket.createdAt).getTime();
+  const total = due - start;
+  const percent =
+    total > 0
+      ? Math.max(2, Math.min(100, Math.round(((now.getTime() - start) / total) * 100)))
+      : 100;
+  const tone = ticket.slaBreached || percent >= 100 ? "danger" : percent >= 75 ? "warning" : "success";
+  return { percent, tone };
+}
+
+/** Iniciais pro avatar do analista (ex.: "Maria Rocha" -> "MR"). */
+export function initialsOf(name: string | null | undefined): string {
+  if (!name?.trim()) return "?";
+  const parts = name.trim().split(/\s+/);
+  const first = parts[0]?.[0] ?? "?";
+  const last = parts.length > 1 ? (parts[parts.length - 1]?.[0] ?? "") : "";
+  return (first + last).toUpperCase();
+}

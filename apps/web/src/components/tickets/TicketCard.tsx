@@ -7,7 +7,7 @@ import type {
 import type { CSSProperties } from "react";
 import type { TicketRow } from "./ticketLabels";
 import { GripVertical } from "lucide-react";
-import { priorityLabel, shortTicketId, statusLabel } from "./ticketLabels";
+import { initialsOf, priorityLabel, shortTicketId, slaProgress, statusLabel } from "./ticketLabels";
 import { SlaBadge } from "./SlaBadge";
 
 function priorityClass(p: string) {
@@ -31,7 +31,15 @@ type Props = {
   onOpen?: () => void;
 };
 
+const slaBarClass = {
+  danger: "bg-danger",
+  warning: "bg-warning",
+  success: "bg-gradient-to-r from-teal-400 to-teal-600",
+  muted: "bg-muted",
+} as const;
+
 function CardInner({ ticket }: { ticket: TicketRow }) {
+  const progress = slaProgress(ticket);
   const dt = (s: string) =>
     new Date(s).toLocaleString("pt-BR", {
       day: "2-digit",
@@ -47,10 +55,26 @@ function CardInner({ ticket }: { ticket: TicketRow }) {
       {ticket.clientName ? (
         <p className="mt-1 truncate text-xs text-muted">{ticket.clientName}</p>
       ) : null}
-      {ticket.assigneeName ? (
-        <p className="mt-0.5 truncate text-xs text-muted">
-          Analista: {ticket.assigneeName}
-        </p>
+      <p className="mt-2 flex items-center gap-2 text-xs text-muted">
+        <span
+          aria-hidden
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-teal-400 to-teal-700 text-[10px] font-bold text-white shadow-sm"
+        >
+          {initialsOf(ticket.assigneeName)}
+        </span>
+        <span className="truncate">
+          {ticket.assigneeName ?? "Sem analista atribuído"}
+        </span>
+      </p>
+      {progress ? (
+        <div className="mt-2.5" aria-label={`SLA consumido: ${progress.percent}%`}>
+          <div className="h-1.5 overflow-hidden rounded-full bg-muted/25">
+            <div
+              className={`h-full rounded-full transition-[width] duration-500 ${slaBarClass[progress.tone]}`}
+              style={{ width: `${progress.percent}%` }}
+            />
+          </div>
+        </div>
       ) : null}
       {/* Solicitante nao vem no TicketListItemDto; so no detalhe. */}
       <div className="mt-2 flex flex-wrap gap-1.5">
@@ -72,8 +96,8 @@ function CardInner({ ticket }: { ticket: TicketRow }) {
 }
 
 export function TicketCard({ ticket, dragProps, onOpen }: Props) {
-  const shellClass = `rounded-lg border border-border bg-surface text-left text-sm text-foreground shadow-sm ${
-    dragProps?.isDragging ? "opacity-60 ring-2 ring-primary/50" : ""
+  const shellClass = `vh-card-hover rounded-2xl border border-border bg-surface text-left text-sm text-foreground shadow-[var(--shadow-card)] ${
+    dragProps?.isDragging ? "vh-dragging opacity-90 ring-2 ring-primary/60" : ""
   }`;
 
   if (dragProps?.listeners) {

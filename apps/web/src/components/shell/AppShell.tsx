@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Menu } from "lucide-react";
 import { VisoHelpLogo } from "@/components/brand/Logo";
 import { AppSidebar } from "@/components/shell/AppSidebar";
+import { ThemeToggle } from "@/components/theme/ThemeToggle";
 
 /** Shell responsivo: sidebar fixa no desktop, gaveta com hambúrguer no celular. */
 export function AppShell({ children }: { children: React.ReactNode }) {
@@ -48,6 +49,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <Menu className="h-5 w-5" aria-hidden />
           </button>
           <VisoHelpLogo subtitle={null} />
+          <span className="ml-auto">
+            <ThemeToggle />
+          </span>
         </div>
         {children}
       </div>

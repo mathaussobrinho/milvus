@@ -11,7 +11,7 @@ export function EmptyState({
   action?: ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-border bg-surface px-6 py-10 text-center">
+    <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-border bg-surface px-6 py-10 text-center">
       <Inbox className="h-8 w-8 text-muted" aria-hidden />
       <p className="text-sm font-semibold text-foreground">{title}</p>
       {description ? (
@@ -50,7 +50,7 @@ export function LoadingSkeleton({ rows = 4 }: { rows?: number }) {
       {Array.from({ length: rows }).map((_, i) => (
         <div
           key={i}
-          className="h-10 animate-pulse rounded-lg bg-muted/20"
+          className="vh-skeleton h-10 rounded-xl"
         />
       ))}
     </div>

@@ -94,8 +94,8 @@ export function LoginForm() {
   }
 
   return (
-    <div className="rounded-2xl border border-border bg-surface p-8 shadow-xl">
-      <h1 className="text-xl font-semibold text-foreground">Entrar</h1>
+    <div className="vh-card rounded-3xl p-8">
+      <h1 className="vh-display text-3xl text-foreground">Entrar</h1>
       <p className="mt-1 text-sm text-muted">
         Acesse o painel com seu e-mail corporativo.
       </p>
@@ -110,7 +110,7 @@ export function LoginForm() {
             type="email"
             autoComplete="username"
             required
-            className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2.5 text-sm text-foreground outline-none ring-primary focus:border-primary focus:ring-1"
+            className="mt-1 w-full rounded-xl border border-border bg-background px-3.5 py-3 text-sm text-foreground outline-none ring-primary focus:border-primary focus:ring-1"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
           />
@@ -124,7 +124,7 @@ export function LoginForm() {
             type="password"
             autoComplete="current-password"
             required
-            className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2.5 text-sm text-foreground outline-none ring-primary focus:border-primary focus:ring-1"
+            className="mt-1 w-full rounded-xl border border-border bg-background px-3.5 py-3 text-sm text-foreground outline-none ring-primary focus:border-primary focus:ring-1"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
           />
@@ -142,7 +142,7 @@ export function LoginForm() {
               autoComplete="organization"
               required
               placeholder="ex.: minha-empresa"
-              className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2.5 text-sm text-foreground outline-none ring-primary focus:border-primary focus:ring-1"
+              className="mt-1 w-full rounded-xl border border-border bg-background px-3.5 py-3 text-sm text-foreground outline-none ring-primary focus:border-primary focus:ring-1"
               value={tenantSlug}
               onChange={(e) => setTenantSlug(e.target.value)}
             />
@@ -160,7 +160,7 @@ export function LoginForm() {
         <button
           type="submit"
           disabled={busy}
-          className="w-full rounded-lg bg-primary py-2.5 text-sm font-semibold text-on-primary transition hover:bg-primary/90 disabled:opacity-50"
+          className="w-full rounded-full bg-gradient-to-r from-teal-600 to-teal-500 py-3 text-sm font-bold text-white shadow-lg shadow-teal-600/25 transition hover:-translate-y-px hover:shadow-xl disabled:opacity-50"
         >
           {busy ? "Entrando..." : "Entrar"}
         </button>

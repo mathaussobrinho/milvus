@@ -56,7 +56,7 @@ export function ToastViewport() {
         <div
           key={t.id}
           role="status"
-          className={`pointer-events-auto flex items-start gap-2.5 rounded-lg border px-3 py-2 shadow-lg ${variantClasses(t.variant)}`}
+          className={`vh-toast pointer-events-auto flex items-start gap-2.5 rounded-2xl border px-3 py-2 ${variantClasses(t.variant)}`}
         >
           <VariantIcon variant={t.variant} />
           <div className="min-w-0 flex-1">

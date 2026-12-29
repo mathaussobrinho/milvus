@@ -37,19 +37,22 @@ export function LogoMark({ className = "h-9 w-9" }: { className?: string }) {
 export function VisoHelpLogo({
   subtitle = "Service Desk",
   className = "",
+  onDark = false,
 }: {
   subtitle?: string | null;
   className?: string;
+  /** Sobre fundo grafite/teal escuro (login, portal): texto branco. */
+  onDark?: boolean;
 }) {
   return (
     <span className={`inline-flex items-center gap-2.5 ${className}`}>
       <LogoMark />
       <span className="leading-tight">
-        <span className="block text-lg font-bold tracking-tight text-foreground">
+        <span className={`block text-lg font-bold tracking-tight ${onDark ? "text-white" : "text-foreground"}`}>
           Viso<span className="text-primary">Help</span>
         </span>
         {subtitle ? (
-          <span className="block text-xs font-medium text-muted">
+          <span className={`block text-xs font-medium ${onDark ? "text-teal-50/70" : "text-muted"}`}>
             {subtitle}
           </span>
         ) : null}

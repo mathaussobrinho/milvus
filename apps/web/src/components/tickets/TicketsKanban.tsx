@@ -65,17 +65,24 @@ function KanbanColumn({
   return (
     <div
       ref={setNodeRef}
-      className={`flex min-h-[320px] min-w-[260px] flex-1 flex-col rounded-xl border border-border bg-surface p-3 ${
-        isOver ? "ring-2 ring-primary/40" : ""
+      className={`flex min-h-[320px] min-w-[270px] flex-1 flex-col rounded-3xl border border-border bg-surface/70 p-3 shadow-[var(--shadow-card)] backdrop-blur transition-all duration-200 ${
+        isOver ? "scale-[1.01] bg-primary/8 ring-2 ring-primary/50" : ""
       }`}
     >
       <div
-        className={`mb-3 border-l-4 ${headerAccent} bg-background/90 px-2 py-2 pl-3`}
+        className={`mb-3 flex items-center justify-between gap-2 rounded-2xl border-l-4 ${headerAccent} bg-background/90 px-3 py-2.5 shadow-sm`}
       >
-        <h3 className="text-sm font-semibold text-foreground">{title}</h3>
-        <p className="text-xs text-muted">{tickets.length} tickets</p>
+        <h3 className="text-sm font-bold tracking-tight text-foreground">{title}</h3>
+        <span className="rounded-full bg-primary/12 px-2.5 py-0.5 text-xs font-bold text-primary">
+          {tickets.length}
+        </span>
       </div>
       <div className="flex flex-1 flex-col gap-2">
+        {tickets.length === 0 ? (
+          <p className="flex flex-1 items-center justify-center rounded-2xl border border-dashed border-border px-4 py-8 text-center text-xs text-muted">
+            Nenhum chamado aqui. Arraste um card pra esta coluna.
+          </p>
+        ) : null}
         {tickets.map((t) => (
           <DraggableTicket
             key={t.id}

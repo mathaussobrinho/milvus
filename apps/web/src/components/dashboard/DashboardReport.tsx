@@ -74,7 +74,7 @@ function DonutCard({
   }));
 
   return (
-    <div className="flex h-full min-h-[260px] flex-col rounded-xl border border-border bg-background/60 p-4">
+    <div className="vh-card-hover flex h-full min-h-[260px] flex-col rounded-2xl border border-border bg-background/60 p-5 shadow-[var(--shadow-card)]">
       <h3 className="text-sm font-semibold text-foreground">{title}</h3>
       <div className="mt-2 flex flex-1 flex-col sm:flex-row sm:items-center">
         <div className="h-[200px] w-full sm:w-1/2">
@@ -138,7 +138,7 @@ export function DashboardReport({ data }: { data: TicketsAnalytics }) {
   return (
     <section className="space-y-4">
       <div>
-        <h2 className="text-lg font-semibold text-foreground">
+        <h2 className="vh-display text-2xl text-foreground">
           Visão dos chamados
         </h2>
         <p className="mt-1 text-sm text-muted">
@@ -171,18 +171,18 @@ export function DashboardReport({ data }: { data: TicketsAnalytics }) {
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2">
-        <div className="rounded-xl border border-border bg-background/60 p-4">
+        <div className="vh-card-hover rounded-2xl border border-border bg-background/60 p-5 shadow-[var(--shadow-card)]">
           <h3 className="text-sm font-semibold text-foreground">
             Tempo médio de resolução
           </h3>
-          <p className="mt-2 text-3xl font-semibold tracking-tight text-foreground">
+          <p className="vh-display mt-2 text-5xl text-primary">
             {formatAvgResolution(data.avgResolutionMinutes)}
           </p>
           <p className="mt-1 text-xs text-muted">
             Da abertura até a resolução, nos chamados já resolvidos.
           </p>
         </div>
-        <div className="rounded-xl border border-border bg-background/60 p-4">
+        <div className="vh-card-hover rounded-2xl border border-border bg-background/60 p-5 shadow-[var(--shadow-card)]">
           <h3 className="text-sm font-semibold text-foreground">
             Fuso dos relatórios
           </h3>
@@ -195,7 +195,7 @@ export function DashboardReport({ data }: { data: TicketsAnalytics }) {
         </div>
       </div>
 
-      <div className="rounded-xl border border-border bg-background/60 p-4">
+      <div className="vh-card-hover rounded-2xl border border-border bg-background/60 p-5 shadow-[var(--shadow-card)]">
         <h3 className="text-sm font-semibold text-foreground">Chamados por dia</h3>
         <div className="mt-4 h-[240px] w-full">
           <ResponsiveContainer width="100%" height="100%">
@@ -214,7 +214,7 @@ export function DashboardReport({ data }: { data: TicketsAnalytics }) {
               <Tooltip contentStyle={tooltipStyle} labelStyle={{ color: "var(--foreground)" }} />
               <Bar
                 dataKey="count"
-                fill="#0f766e"
+                fill="var(--primary)"
                 fillOpacity={0.75}
                 radius={[4, 4, 0, 0]}
                 name="Criados"

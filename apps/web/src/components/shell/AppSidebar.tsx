@@ -57,11 +57,11 @@ function NavLink({
       href={item.href}
       onClick={onNavigate}
       aria-current={active ? "page" : undefined}
-      className={`flex min-h-10 items-center gap-2.5 rounded-lg px-3 py-2 font-medium transition-colors ${
+      className={`flex min-h-10 items-center gap-2.5 rounded-xl px-3 py-2 font-medium transition-all hover:translate-x-0.5 ${
         sub ? "text-sm" : "text-sm"
       } ${
         active
-          ? "bg-primary text-on-primary shadow-sm"
+          ? "bg-gradient-to-r from-teal-600 to-teal-500 text-white shadow-md shadow-teal-600/25"
           : "text-foreground/80 hover:bg-background hover:text-foreground"
       }`}
     >
