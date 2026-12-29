@@ -61,9 +61,17 @@ if (string.IsNullOrWhiteSpace(connectionString))
         "ConnectionStrings:Postgres nao configurada. Defina via ambiente " +
         "(ConnectionStrings__Postgres) ou `dotnet user-secrets` em Development.");
 
+builder.Services.AddScoped<TenantContext>();
+builder.Services.AddScoped<IEmailSender, SmtpEmailSender>();
+builder.Services.AddScoped<TicketNotifications>();
+builder.Services.AddHostedService<SlaAlertWorker>();
 builder.Services.AddDbContext<VisoHelpDbContext>(options =>
 {
-    options.UseNpgsql(connectionString);
+    // Postgres em producao; Sqlite so para testes/dev local (Database:Provider).
+    if (string.Equals(builder.Configuration["Database:Provider"], "Sqlite", StringComparison.OrdinalIgnoreCase))
+        options.UseSqlite(connectionString);
+    else
+        options.UseNpgsql(connectionString);
 });
 
 builder.Services.AddSingleton<JwtTokenIssuer>();
@@ -73,7 +81,24 @@ if (jwtKey.Length < 32)
     throw new InvalidOperationException(
         "Jwt:Key nao configurada ou com menos de 32 caracteres. Defina via ambiente " +
         "(Jwt__Key) ou `dotnet user-secrets` em Development.");
-builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+// JWT de analista ou chave de servico (Bearer vh_live_...), conforme o token.
+builder.Services.AddAuthentication(options =>
+    {
+        options.DefaultScheme = "JwtOrServiceKey";
+        options.DefaultChallengeScheme = "JwtOrServiceKey";
+    })
+    .AddPolicyScheme("JwtOrServiceKey", "JWT ou chave de servico", options =>
+    {
+        options.ForwardDefaultSelector = ctx =>
+        {
+            var header = ctx.Request.Headers.Authorization.ToString();
+            return header.StartsWith("Bearer vh_", StringComparison.OrdinalIgnoreCase)
+                ? ServiceKeyAuthenticationHandler.SchemeName
+                : JwtBearerDefaults.AuthenticationScheme;
+        };
+    })
+    .AddScheme<Microsoft.AspNetCore.Authentication.AuthenticationSchemeOptions, ServiceKeyAuthenticationHandler>(
+        ServiceKeyAuthenticationHandler.SchemeName, _ => { })
     .AddJwtBearer(options =>
     {
         options.TokenValidationParameters = new TokenValidationParameters
@@ -107,7 +132,7 @@ builder.Services.AddRateLimiter(options =>
         ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions
         {
-            PermitLimit = 10,
+            PermitLimit = builder.Configuration.GetValue("RateLimits:AuthPerMinute", 10),
             Window = TimeSpan.FromMinutes(1),
             QueueLimit = 0
         }));
@@ -115,7 +140,18 @@ builder.Services.AddRateLimiter(options =>
         ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions
         {
-            PermitLimit = 60,
+            PermitLimit = builder.Configuration.GetValue("RateLimits:PublicPerMinute", 60),
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0
+        }));
+    // API autenticada (JWT ou chave de servico): limite por credencial/IP.
+    options.AddPolicy("api", ctx => RateLimitPartition.GetFixedWindowLimiter(
+        ctx.Request.Headers.Authorization.ToString() is { Length: > 0 } auth
+            ? SecretTokens.Hash(auth)
+            : ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = builder.Configuration.GetValue("RateLimits:ApiPerMinute", 300),
             Window = TimeSpan.FromMinutes(1),
             QueueLimit = 0
         }));
@@ -123,7 +159,7 @@ builder.Services.AddRateLimiter(options =>
         ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions
         {
-            PermitLimit = 120,
+            PermitLimit = builder.Configuration.GetValue("RateLimits:AgentPerMinute", 120),
             Window = TimeSpan.FromMinutes(1),
             QueueLimit = 0
         }));
@@ -145,9 +181,20 @@ if (!app.Environment.IsDevelopment())
     app.UseHttpsRedirection();
 }
 
+// Atras de proxy confiavel (TRUST_PROXY=true), usa X-Forwarded-For no rate limit.
+if (string.Equals(app.Configuration["TrustProxy"], "true", StringComparison.OrdinalIgnoreCase))
+{
+    app.UseForwardedHeaders(new Microsoft.AspNetCore.Builder.ForwardedHeadersOptions
+    {
+        ForwardedHeaders = Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedFor |
+                           Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedProto
+    });
+}
+
 app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
+app.UseMiddleware<TenantMiddleware>();
 
 app.MapGet("/api/health", () => Results.Ok(new
 {
@@ -164,7 +211,10 @@ using (var scope = app.Services.CreateScope())
     var bootLogger = scope.ServiceProvider.GetRequiredService<ILoggerFactory>()
         .CreateLogger("MasterAnalyst");
 
-    if (app.Environment.IsDevelopment())
+    scope.ServiceProvider.GetRequiredService<TenantContext>().BypassFilters();
+    if (string.Equals(app.Configuration["Database:Provider"], "Sqlite", StringComparison.OrdinalIgnoreCase))
+        await db.Database.EnsureCreatedAsync();
+    else if (app.Environment.IsDevelopment())
         await db.Database.MigrateAsync();
 
     await MasterAnalystBootstrap.EnsureMasterAnalystAsync(db, app.Configuration, bootLogger);
@@ -211,6 +261,7 @@ using (var scope = app.Services.CreateScope())
 
         db.DeviceAlerts.Add(new DeviceAlert
         {
+            TenantId = "default",
             DeviceId = demoDevice.Id,
             Level = "high",
             Message = "Uso de disco acima de 85%",
@@ -222,3 +273,6 @@ using (var scope = app.Services.CreateScope())
 }
 
 app.Run();
+
+// Para testes de integracao (WebApplicationFactory).
+public partial class Program;
