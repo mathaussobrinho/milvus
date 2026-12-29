@@ -5,6 +5,8 @@ import {
   LifeBuoy,
   MonitorSmartphone,
   RefreshCw,
+  Timer,
+  TimerOff,
   Wifi,
   type LucideIcon,
 } from "lucide-react";
@@ -21,6 +23,8 @@ type Overview = {
   onlineDevices: number;
   activeAlerts: number;
   openTickets: number;
+  slaBreached: number;
+  slaAtRisk: number;
 };
 
 function MetricCard({
@@ -31,7 +35,7 @@ function MetricCard({
 }: {
   title: string;
   value: string;
-  tone: "primary" | "danger" | "neutral";
+  tone: "primary" | "danger" | "warning" | "neutral";
   icon: LucideIcon;
 }) {
   const toneClass =
@@ -39,7 +43,9 @@ function MetricCard({
       ? "border-primary/40 bg-primary/10 text-primary"
       : tone === "danger"
         ? "border-danger/40 bg-danger/10 text-danger"
-        : "border-border bg-surface text-foreground";
+        : tone === "warning"
+          ? "border-warning/40 bg-warning/10 text-warning"
+          : "border-border bg-surface text-foreground";
 
   return (
     <article className={`rounded-xl border p-4 ${toneClass}`}>
@@ -86,7 +92,7 @@ export default async function DashboardPage() {
           />
         ) : null}
 
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           <MetricCard
             title="Chamados abertos"
             value={data ? String(data.openTickets) : "—"}
@@ -104,6 +110,18 @@ export default async function DashboardPage() {
             value={data ? String(data.activeAlerts) : "—"}
             tone="danger"
             icon={BellRing}
+          />
+          <MetricCard
+            title="SLA vencido"
+            value={data ? String(data.slaBreached ?? 0) : "—"}
+            tone="danger"
+            icon={TimerOff}
+          />
+          <MetricCard
+            title="SLA em risco (2h)"
+            value={data ? String(data.slaAtRisk ?? 0) : "—"}
+            tone="warning"
+            icon={Timer}
           />
           <MetricCard
             title="Total de dispositivos"

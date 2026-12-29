@@ -19,7 +19,18 @@ export type TicketsAnalytics = {
   byPriority: { key: string; count: number }[];
   byClient: { key: string; count: number }[];
   byDay: { date: string; count: number }[];
+  byAssignee: { key: string; count: number }[];
+  avgResolutionMinutes: number | null;
+  timeZone: string;
 };
+
+function formatAvgResolution(minutes: number | null): string {
+  if (minutes === null || !Number.isFinite(minutes)) return "—";
+  if (minutes < 60) return `${Math.round(minutes)} min`;
+  const hours = minutes / 60;
+  if (hours < 48) return `${hours.toFixed(1).replace(".", ",")} h`;
+  return `${(hours / 24).toFixed(1).replace(".", ",")} dias`;
+}
 
 /** Paleta de gráficos da identidade: teal, grafite e tons de apoio. */
 const COLORS = [
@@ -152,6 +163,36 @@ export function DashboardReport({ data }: { data: TicketsAnalytics }) {
           data={data.byClient}
           nameFn={(k) => k}
         />
+        <DonutCard
+          title="Chamados abertos por analista"
+          data={data.byAssignee ?? []}
+          nameFn={(k) => k}
+        />
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div className="rounded-xl border border-border bg-background/60 p-4">
+          <h3 className="text-sm font-semibold text-foreground">
+            Tempo médio de resolução
+          </h3>
+          <p className="mt-2 text-3xl font-semibold tracking-tight text-foreground">
+            {formatAvgResolution(data.avgResolutionMinutes)}
+          </p>
+          <p className="mt-1 text-xs text-muted">
+            Da abertura até a resolução, nos chamados já resolvidos.
+          </p>
+        </div>
+        <div className="rounded-xl border border-border bg-background/60 p-4">
+          <h3 className="text-sm font-semibold text-foreground">
+            Fuso dos relatórios
+          </h3>
+          <p className="mt-2 text-lg font-semibold text-foreground">
+            {data.timeZone ?? "—"}
+          </p>
+          <p className="mt-1 text-xs text-muted">
+            Os chamados por dia seguem o fuso da empresa.
+          </p>
+        </div>
       </div>
 
       <div className="rounded-xl border border-border bg-background/60 p-4">

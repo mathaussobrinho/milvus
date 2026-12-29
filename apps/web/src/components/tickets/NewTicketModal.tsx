@@ -1,6 +1,7 @@
 "use client";
 
 import { apiFetch } from "@/lib/client-api";
+import { unwrapItems } from "@/lib/pagination";
 import { showToast } from "@/lib/toast";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -48,11 +49,11 @@ export function NewTicketModal({ open, onClose }: Props) {
         ]);
         if (cancelled) return;
         if (dRes.ok) {
-          const data = (await dRes.json()) as {
+          const data = unwrapItems<{
             id: string;
             hostname: string;
             clientName: string;
-          }[];
+          }>(await dRes.json());
           setDevices(
             data.map((x) => ({
               id: x.id,
@@ -62,10 +63,10 @@ export function NewTicketModal({ open, onClose }: Props) {
           );
         }
         if (cRes.ok) {
-          const data = (await cRes.json()) as {
+          const data = unwrapItems<{
             id: string;
             name: string;
-          }[];
+          }>(await cRes.json());
           setClients(data.map((x) => ({ id: x.id, name: x.name })));
         }
       } catch {

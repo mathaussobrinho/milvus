@@ -8,11 +8,13 @@ import { showToast } from "@/lib/toast";
 export function MaskedSecret({
   value,
   label,
+  initiallyRevealed = false,
 }: {
   value: string;
   label: string;
+  initiallyRevealed?: boolean;
 }) {
-  const [revealed, setRevealed] = useState(false);
+  const [revealed, setRevealed] = useState(initiallyRevealed);
   const [copied, setCopied] = useState(false);
   const masked = value
     ? `••••••••${value.slice(-4)}`

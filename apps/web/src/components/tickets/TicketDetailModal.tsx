@@ -2,14 +2,26 @@
 
 import { isTerminalStatus } from "@/components/tickets/ticketLabels";
 import { apiFetch } from "@/lib/client-api";
+import { unwrapItems } from "@/lib/pagination";
 import { showToast } from "@/lib/toast";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import { Mail, Phone, RefreshCw, Trash2, UserRound, X } from "lucide-react";
+import {
+  History,
+  Mail,
+  MonitorSmartphone,
+  Phone,
+  RefreshCw,
+  Timer,
+  Trash2,
+  UserRound,
+  X,
+} from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { ErrorState, LoadingSkeleton } from "@/components/ui/States";
 import { useModalA11y } from "@/components/ui/useModalA11y";
 import { SlaBadge } from "./SlaBadge";
+/** TicketDetailDto do backend (fase1-2), nomes reais dos campos. */
 export type TicketDetail = {
   id: string;
   title: string;
@@ -22,26 +34,36 @@ export type TicketDetail = {
   assigneeAnalystId: string | null;
   assigneeName: string | null;
   deviceId: string | null;
-  // Solicitante e SLA: opcionais, exibidos só se a API entregar (defensivo).
-  requesterName?: string | null;
-  requesterEmail?: string | null;
-  requesterPhone?: string | null;
-  requesterDepartment?: string | null;
-  requesterRole?: string | null;
-  requester?: {
-    name?: string | null;
-    email?: string | null;
-    phone?: string | null;
-    department?: string | null;
-    role?: string | null;
-  } | null;
-  slaDueAt?: string | null;
-  dueAt?: string | null;
-  slaDeadlineAt?: string | null;
-  slaStatus?: string | null;
-  slaBreached?: boolean | null;
   createdAt: string;
   updatedAt: string;
+  requesterName: string | null;
+  requesterEmail: string | null;
+  requesterPhone: string | null;
+  requesterDepartment: string | null;
+  requesterRole: string | null;
+  device: {
+    id: string;
+    hostname: string;
+    username: string;
+    operatingSystem: string;
+    isOnline: boolean;
+    lastSeenAt: string;
+  } | null;
+  firstResponseAt: string | null;
+  resolvedAt: string | null;
+  slaFirstResponseDueAt: string | null;
+  slaResolutionDueAt: string | null;
+  slaBreached: boolean;
+  slaAtRisk: boolean;
+  events:
+    | {
+        id: string;
+        type: string;
+        actorName: string;
+        details: string | null;
+        createdAt: string;
+      }[]
+    | null;
   comments: {
     id: string;
     body: string;
@@ -134,15 +156,17 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
         ]);
         if (cancelled) return;
         if (cRes.ok) {
-          const list = (await cRes.json()) as { id: string; name: string }[];
+          const list = unwrapItems<{ id: string; name: string }>(
+            await cRes.json(),
+          );
           setClients(list.map((c) => ({ id: c.id, name: c.name })));
         }
         if (dRes.ok) {
-          const list = (await dRes.json()) as {
+          const list = unwrapItems<{
             id: string;
             hostname: string;
             clientName: string;
-          }[];
+          }>(await dRes.json());
           setDevices(
             list.map((d) => ({
               id: d.id,
@@ -152,7 +176,9 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
           );
         }
         if (aRes.ok) {
-          const list = (await aRes.json()) as { id: string; name: string }[];
+          const list = unwrapItems<{ id: string; name: string }>(
+            await aRes.json(),
+          );
           setAnalysts(list.map((x) => ({ id: x.id, name: x.name })));
         }
       } catch {
@@ -366,12 +392,11 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
             <div className="space-y-5 text-sm text-foreground/90">
               {(() => {
                 const requester = {
-                  name: detail.requesterName ?? detail.requester?.name,
-                  email: detail.requesterEmail ?? detail.requester?.email,
-                  phone: detail.requesterPhone ?? detail.requester?.phone,
-                  department:
-                    detail.requesterDepartment ?? detail.requester?.department,
-                  role: detail.requesterRole ?? detail.requester?.role,
+                  name: detail.requesterName,
+                  email: detail.requesterEmail,
+                  phone: detail.requesterPhone,
+                  department: detail.requesterDepartment,
+                  role: detail.requesterRole,
                 };
                 if (!requester.name && !requester.email && !requester.phone)
                   return null;
@@ -586,6 +611,117 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
                   {saving ? "Salvando…" : "Salvar alterações"}
                 </button>
               </form>
+
+              {detail.device ? (
+                <section
+                  aria-label="Dispositivo"
+                  className="rounded-lg border border-border bg-background/60 p-4"
+                >
+                  <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-muted">
+                    <MonitorSmartphone className="h-4 w-4 text-primary" aria-hidden />
+                    Dispositivo
+                    <span
+                      className={
+                        detail.device.isOnline
+                          ? "rounded bg-success/12 px-1.5 py-0.5 text-xs font-medium normal-case text-success"
+                          : "rounded bg-background px-1.5 py-0.5 text-xs font-medium normal-case text-muted"
+                      }
+                    >
+                      {detail.device.isOnline ? "Online" : "Offline"}
+                    </span>
+                  </h3>
+                  <dl className="mt-2 grid gap-1.5 text-sm sm:grid-cols-2">
+                    <div>
+                      <dt className="text-xs text-muted">Computador</dt>
+                      <dd className="font-medium text-foreground">
+                        {detail.device.hostname}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-muted">Usuário</dt>
+                      <dd>{detail.device.username || "—"}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-muted">Sistema</dt>
+                      <dd>{detail.device.operatingSystem}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-muted">Último contato</dt>
+                      <dd>
+                        {new Date(detail.device.lastSeenAt).toLocaleString(
+                          "pt-BR",
+                        )}
+                      </dd>
+                    </div>
+                  </dl>
+                </section>
+              ) : null}
+
+              <section
+                aria-label="SLA"
+                className="rounded-lg border border-border bg-background/60 p-4"
+              >
+                <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-muted">
+                  <Timer className="h-4 w-4 text-primary" aria-hidden />
+                  SLA
+                  <SlaBadge ticket={detail} />
+                </h3>
+                <dl className="mt-2 grid gap-1.5 text-sm sm:grid-cols-2">
+                  <div>
+                    <dt className="text-xs text-muted">1ª resposta até</dt>
+                    <dd>
+                      {detail.slaFirstResponseDueAt
+                        ? new Date(
+                            detail.slaFirstResponseDueAt,
+                          ).toLocaleString("pt-BR")
+                        : "—"}
+                      {detail.firstResponseAt
+                        ? ` · respondido em ${new Date(detail.firstResponseAt).toLocaleString("pt-BR")}`
+                        : " · aguardando"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-muted">Resolução até</dt>
+                    <dd>
+                      {detail.slaResolutionDueAt
+                        ? new Date(detail.slaResolutionDueAt).toLocaleString(
+                            "pt-BR",
+                          )
+                        : "—"}
+                      {detail.resolvedAt
+                        ? ` · resolvido em ${new Date(detail.resolvedAt).toLocaleString("pt-BR")}`
+                        : ""}
+                    </dd>
+                  </div>
+                </dl>
+              </section>
+
+              {detail.events && detail.events.length > 0 ? (
+                <section
+                  aria-label="Histórico"
+                  className="rounded-lg border border-border bg-background/60 p-4"
+                >
+                  <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-muted">
+                    <History className="h-4 w-4 text-primary" aria-hidden />
+                    Histórico
+                  </h3>
+                  <ul className="mt-2 space-y-2 text-sm">
+                    {detail.events.map((ev) => (
+                      <li key={ev.id} className="flex flex-wrap gap-x-2">
+                        <span className="text-xs text-muted">
+                          {new Date(ev.createdAt).toLocaleString("pt-BR")}
+                        </span>
+                        <span className="font-medium text-foreground">
+                          {ev.actorName}
+                        </span>
+                        <span className="text-muted">
+                          {ev.details ?? ev.type}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ) : null}
 
               <dl className="grid gap-2 border-t border-border pt-4 text-xs text-muted sm:grid-cols-2">
                 <div>

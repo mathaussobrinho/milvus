@@ -13,6 +13,11 @@ export const statusLabel: Record<string, string> = {
   closed: "Fechado",
 };
 
+/**
+ * TicketListItemDto do backend (fase1-2). A listagem NAO traz solicitante
+ * (requesterName so existe no TicketDetailDto), entao o card nao mostra
+ * solicitante ate o backend incluir na lista.
+ */
 export type TicketRow = {
   id: string;
   title: string;
@@ -26,60 +31,95 @@ export type TicketRow = {
   deviceId: string | null;
   createdAt: string;
   updatedAt: string;
-  // Campos opcionais: aparecem na tela só se a API entregar (defensivo).
-  requesterName?: string | null;
-  slaDueAt?: string | null;
-  dueAt?: string | null;
-  slaDeadlineAt?: string | null;
-  slaStatus?: string | null;
-  slaBreached?: boolean | null;
+  firstResponseAt: string | null;
+  resolvedAt: string | null;
+  slaFirstResponseDueAt: string | null;
+  slaResolutionDueAt: string | null;
+  slaBreached: boolean;
+  slaAtRisk: boolean;
 };
+
+export type SlaFields = Pick<
+  TicketRow,
+  | "status"
+  | "firstResponseAt"
+  | "resolvedAt"
+  | "slaFirstResponseDueAt"
+  | "slaResolutionDueAt"
+  | "slaBreached"
+  | "slaAtRisk"
+>;
 
 export type SlaInfo = {
   label: string;
   tone: "danger" | "warning" | "success" | "muted";
 };
 
+function formatDuration(absMs: number): string {
+  const absH = absMs / 3_600_000;
+  if (absH < 1) return `${Math.max(1, Math.round(absH * 60))} min`;
+  if (absH < 48) return `${Math.round(absH)} h`;
+  return `${Math.round(absH / 24)} d`;
+}
+
 /**
- * Indicador de SLA defensivo: usa slaDueAt/dueAt/slaDeadlineAt,
- * slaBreached ou slaStatus quando a API entregar; sem campo, sem selo.
+ * Indicador de SLA a partir dos campos reais do DTO.
+ * Obs.: na listagem o backend sempre manda slaAtRisk=false, entao o risco
+ * tambem e calculado aqui (prazo nas proximas 2h, mesma janela do backend).
  */
 export function slaInfo(
-  ticket: Pick<
-    TicketRow,
-    "status" | "slaDueAt" | "dueAt" | "slaDeadlineAt" | "slaStatus" | "slaBreached"
-  >,
+  ticket: SlaFields,
   now: Date = new Date(),
 ): SlaInfo | null {
   if (isTerminalStatus(ticket.status)) return null;
-  const status = ticket.slaStatus?.trim().toLowerCase();
-  if (ticket.slaBreached || status === "breached" || status === "overdue") {
-    return { label: "SLA vencido", tone: "danger" };
+
+  const deadlines: { label: string; due: Date }[] = [];
+  if (!ticket.firstResponseAt && ticket.slaFirstResponseDueAt) {
+    deadlines.push({
+      label: "1ª resposta",
+      due: new Date(ticket.slaFirstResponseDueAt),
+    });
   }
-  const dueRaw = ticket.slaDueAt ?? ticket.dueAt ?? ticket.slaDeadlineAt;
-  if (dueRaw) {
-    const due = new Date(dueRaw);
-    if (!Number.isNaN(due.getTime())) {
-      const diffMs = due.getTime() - now.getTime();
-      const absH = Math.abs(diffMs) / 3_600_000;
-      const amount =
-        absH < 1
-          ? `${Math.max(1, Math.round(absH * 60))} min`
-          : absH < 48
-            ? `${Math.round(absH)} h`
-            : `${Math.round(absH / 24)} d`;
-      if (diffMs < 0) return { label: `SLA vencido há ${amount}`, tone: "danger" };
-      if (absH <= 4) return { label: `SLA vence em ${amount}`, tone: "warning" };
-      return { label: `SLA até ${due.toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}`, tone: "muted" };
-    }
+  if (!ticket.resolvedAt && ticket.slaResolutionDueAt) {
+    deadlines.push({
+      label: "resolução",
+      due: new Date(ticket.slaResolutionDueAt),
+    });
   }
-  if (status === "at_risk" || status === "warning") {
-    return { label: "SLA em risco", tone: "warning" };
+  const valid = deadlines.filter((d) => !Number.isNaN(d.due.getTime()));
+  if (valid.length === 0) {
+    return ticket.slaBreached
+      ? { label: "SLA vencido", tone: "danger" }
+      : null;
   }
-  if (status === "ok" || status === "on_track") {
-    return { label: "SLA em dia", tone: "success" };
+  valid.sort((a, b) => a.due.getTime() - b.due.getTime());
+  const next = valid[0];
+  const diffMs = next.due.getTime() - now.getTime();
+
+  if (ticket.slaBreached || diffMs < 0) {
+    return {
+      label:
+        diffMs < 0
+          ? `SLA ${next.label} vencido há ${formatDuration(-diffMs)}`
+          : "SLA vencido",
+      tone: "danger",
+    };
   }
-  return null;
+  if (ticket.slaAtRisk || diffMs <= 2 * 3_600_000) {
+    return {
+      label: `SLA ${next.label} vence em ${formatDuration(diffMs)}`,
+      tone: "warning",
+    };
+  }
+  return {
+    label: `SLA ${next.label} até ${next.due.toLocaleString("pt-BR", {
+      day: "2-digit",
+      month: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    })}`,
+    tone: "muted",
+  };
 }
 
 export const VIEW_STORAGE_KEY = "visohelp:tickets:view";

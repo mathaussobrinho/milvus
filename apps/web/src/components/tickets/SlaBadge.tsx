@@ -1,5 +1,5 @@
 import { Timer } from "lucide-react";
-import { slaInfo, type TicketRow } from "./ticketLabels";
+import { slaInfo, type SlaFields } from "./ticketLabels";
 
 const toneClass = {
   danger: "border-danger/40 bg-danger/12 text-danger",
@@ -8,8 +8,8 @@ const toneClass = {
   muted: "border-border bg-background text-muted",
 } as const;
 
-/** Selo de SLA — só aparece se a API entregar algum campo de SLA. */
-export function SlaBadge({ ticket }: { ticket: TicketRow }) {
+/** Selo de SLA a partir dos prazos reais do DTO (1ª resposta/resolução). */
+export function SlaBadge({ ticket }: { ticket: SlaFields }) {
   const info = slaInfo(ticket);
   if (!info) return null;
   return (

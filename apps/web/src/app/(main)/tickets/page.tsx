@@ -8,6 +8,12 @@ function normalizeTicketRow(r: TicketRow): TicketRow {
     ...r,
     assigneeAnalystId: r.assigneeAnalystId ?? null,
     assigneeName: r.assigneeName ?? null,
+    firstResponseAt: r.firstResponseAt ?? null,
+    resolvedAt: r.resolvedAt ?? null,
+    slaFirstResponseDueAt: r.slaFirstResponseDueAt ?? null,
+    slaResolutionDueAt: r.slaResolutionDueAt ?? null,
+    slaBreached: r.slaBreached ?? false,
+    slaAtRisk: r.slaAtRisk ?? false,
   };
 }
 

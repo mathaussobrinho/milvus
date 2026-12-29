@@ -52,11 +52,7 @@ function CardInner({ ticket }: { ticket: TicketRow }) {
           Analista: {ticket.assigneeName}
         </p>
       ) : null}
-      {ticket.requesterName ? (
-        <p className="mt-0.5 truncate text-xs text-muted">
-          Solicitante: {ticket.requesterName}
-        </p>
-      ) : null}
+      {/* Solicitante nao vem no TicketListItemDto; so no detalhe. */}
       <div className="mt-2 flex flex-wrap gap-1.5">
         <span
           className={`rounded border px-1.5 py-0.5 text-xs font-semibold uppercase ${priorityClass(ticket.priority)}`}

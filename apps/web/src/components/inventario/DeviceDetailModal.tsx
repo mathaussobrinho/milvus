@@ -57,6 +57,9 @@ export function DeviceDetailModal({ deviceId, clients, onClose, onSaved }: Props
   const [username, setUsername] = useState("");
   const [clientId, setClientId] = useState<string>("");
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmRotate, setConfirmRotate] = useState(false);
+  const [rotating, setRotating] = useState(false);
+  const [rotatedKey, setRotatedKey] = useState<string | null>(null);
   const dialogRef = useModalA11y<HTMLDivElement>(true, onClose);
 
   const clientLinkedByAgent = Boolean(detail?.clientId);
@@ -147,6 +150,41 @@ export function DeviceDetailModal({ deviceId, clients, onClose, onSaved }: Props
     }
   }
 
+  async function onRotateAgentKey() {
+    setRotating(true);
+    try {
+      const res = await apiFetch(`/api/v1/devices/${deviceId}/rotate-agent-key`, {
+        method: "POST",
+      });
+      if (!res.ok) {
+        const j = (await res.json().catch(() => null)) as {
+          error?: string;
+        } | null;
+        showToast({
+          title:
+            j?.error ??
+            (res.status === 403
+              ? "Só um Admin pode rotacionar a chave do agente."
+              : "Não foi possível rotacionar a chave."),
+          variant: "error",
+        });
+        return;
+      }
+      const data = (await res.json()) as { agentKey: string };
+      setRotatedKey(data.agentKey);
+      setConfirmRotate(false);
+      showToast({
+        title: "Chave rotacionada. Copie a nova chave agora: ela não aparece de novo.",
+        variant: "success",
+      });
+      void load();
+    } catch {
+      showToast({ title: "Não foi possível conectar. Confira sua conexão e tente de novo.", variant: "error" });
+    } finally {
+      setRotating(false);
+    }
+  }
+
   const registeredClientLabel =
     detail?.clientId &&
     clients.find((c) => c.id === detail.clientId)?.name;
@@ -233,12 +271,36 @@ export function DeviceDetailModal({ deviceId, clients, onClose, onSaved }: Props
                   <KeyRound className="h-4 w-4 text-primary" aria-hidden />
                   Chave do agente:
                 </span>
-                <MaskedSecret value={detail.agentKey} label="chave do agente" />
+                {/* Backend devolve a chave mascarada (**** + ultimos 4). */}
+                <code className="font-mono text-xs text-foreground">
+                  {detail.agentKey}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => setConfirmRotate(true)}
+                  disabled={rotating}
+                  className="min-h-10 rounded-lg border border-border bg-surface px-3 py-1.5 text-xs font-semibold text-foreground transition hover:bg-background disabled:opacity-50"
+                >
+                  Rotacionar chave (Admin)
+                </button>
               </p>
               <p className="text-muted">
-                Quem tiver essa chave consegue sincronizar dados deste
-                dispositivo. Revele só quando precisar.
+                Por segurança, a chave aparece mascarada. O valor completo só
+                é mostrado uma vez, ao rotacionar (Admin) — e a chave antiga
+                para de funcionar na hora.
               </p>
+              {rotatedKey ? (
+                <p className="flex flex-wrap items-center gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2">
+                  <span className="font-medium text-foreground">
+                    Nova chave (copie agora):
+                  </span>
+                  <MaskedSecret
+                    value={rotatedKey}
+                    label="nova chave do agente"
+                    initiallyRevealed
+                  />
+                </p>
+              ) : null}
             </div>
 
             <div>
@@ -329,6 +391,15 @@ export function DeviceDetailModal({ deviceId, clients, onClose, onSaved }: Props
           </form>
         )}
       </div>
+      <ConfirmDialog
+        open={confirmRotate}
+        title="Rotacionar a chave do agente?"
+        description="A chave atual para de funcionar imediatamente e o agente deste dispositivo só volta a sincronizar com a nova chave. A nova chave é mostrada uma única vez."
+        confirmLabel="Rotacionar chave"
+        busy={rotating}
+        onConfirm={() => void onRotateAgentKey()}
+        onCancel={() => setConfirmRotate(false)}
+      />
       <ConfirmDialog
         open={confirmDelete}
         title="Excluir este dispositivo?"

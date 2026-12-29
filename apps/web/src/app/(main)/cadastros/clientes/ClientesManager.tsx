@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { apiFetch } from "@/lib/client-api";
+import { unwrapItems } from "@/lib/pagination";
 import { showToast } from "@/lib/toast";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -43,7 +44,7 @@ export function ClientesManager({ initial }: Props) {
     try {
       const res = await apiFetch("/api/v1/clients");
       if (!res.ok) return;
-      const data = (await res.json()) as ClientRow[];
+      const data = unwrapItems<ClientRow>(await res.json());
       setRows(data);
       router.refresh();
     } catch {

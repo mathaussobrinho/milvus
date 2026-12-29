@@ -1,6 +1,7 @@
 "use client";
 
 import { apiFetch } from "@/lib/client-api";
+import { unwrapItems } from "@/lib/pagination";
 import { showToast } from "@/lib/toast";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -17,6 +18,7 @@ export type AnalystRow = {
   lastLoginAt: string | null;
   createdAt: string;
   updatedAt: string;
+  role: string;
 };
 
 type Props = {
@@ -46,7 +48,7 @@ export function AnalystsManager({ initial }: Props) {
     try {
       const res = await apiFetch("/api/v1/analysts");
       if (!res.ok) return;
-      const data = (await res.json()) as AnalystRow[];
+      const data = unwrapItems<AnalystRow>(await res.json());
       setRows(data);
       router.refresh();
     } catch {
@@ -289,9 +291,9 @@ export function AnalystsManager({ initial }: Props) {
                     ) : (
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-medium">{r.name}</span>
-                        {r.isMaster ? (
+                        {r.role ? (
                           <span className="rounded-full bg-primary/15 px-2 py-0.5 text-xs font-semibold uppercase tracking-wide text-primary">
-                            Administrador
+                            {r.role}
                           </span>
                         ) : null}
                         {r.mustChangePassword ? (
