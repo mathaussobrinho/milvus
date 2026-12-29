@@ -28,7 +28,9 @@ public class JwtTokenIssuer(IConfiguration configuration)
             new(JwtRegisteredClaimNames.Sub, analyst.Id.ToString()),
             new(JwtRegisteredClaimNames.Email, analyst.Email),
             new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
-            new(ClaimTypes.Name, analyst.Name)
+            new(ClaimTypes.Name, analyst.Name),
+            new(ClaimTypes.Role, AnalystRoles.ForAnalyst(analyst)),
+            new("role", AnalystRoles.ForAnalyst(analyst))
         };
 
         if (analyst.IsMaster)

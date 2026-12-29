@@ -27,3 +27,14 @@ visohelp.tgz
 
 # Pacote do agente (gerar com installer/publish-release.ps1; ficheiro grande)
 apps/web/public/downloads/VisoHelp.Agent.zip
+
+# Segredos (Fase 0): nunca versionar
+.env.*
+!.env.example
+!**/.env.example
+**/appsettings.Local.json
+**/appsettings.*.local.json
+*.pfx
+*.key
+*.pem
+secrets.json

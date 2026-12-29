@@ -15,6 +15,8 @@ public static class V1Endpoints
         pub.MapPublicV1Endpoints(app.Environment);
 
         var v1 = app.MapGroup("/api/v1").RequireAuthorization();
+        // RBAC minimo (Fase 0): excluir e gerir analistas exige papel Admin.
+        var admin = v1.MapGroup(string.Empty).RequireAuthorization("AdminOnly");
         v1.MapAccountEndpoints();
 
         v1.MapGet("/dashboard/overview", async (VisoHelpDbContext db) =>
@@ -328,7 +330,7 @@ public static class V1Endpoints
             return Results.NoContent();
         });
 
-        v1.MapDelete("/tickets/{id:guid}", async (Guid id, VisoHelpDbContext db) =>
+        admin.MapDelete("/tickets/{id:guid}", async (Guid id, VisoHelpDbContext db) =>
         {
             var ticket = await db.Tickets.FirstOrDefaultAsync(t => t.Id == id);
             if (ticket is null)
@@ -428,7 +430,7 @@ public static class V1Endpoints
                 d.CreatedAt));
         });
 
-        v1.MapDelete("/devices/{id:guid}", async (Guid id, VisoHelpDbContext db) =>
+        admin.MapDelete("/devices/{id:guid}", async (Guid id, VisoHelpDbContext db) =>
         {
             var device = await db.Devices.FirstOrDefaultAsync(x => x.Id == id);
             if (device is null)
@@ -598,7 +600,7 @@ public static class V1Endpoints
             return Results.NoContent();
         });
 
-        v1.MapDelete("/clients/{id:guid}", async (Guid id, VisoHelpDbContext db) =>
+        admin.MapDelete("/clients/{id:guid}", async (Guid id, VisoHelpDbContext db) =>
         {
             var client = await db.Clients.FirstOrDefaultAsync(c => c.Id == id);
             if (client is null)
@@ -700,7 +702,7 @@ public static class V1Endpoints
             return Results.NoContent();
         });
 
-        v1.MapDelete("/clients/{clientId:guid}/employees/{employeeId:guid}", async (Guid clientId, Guid employeeId, VisoHelpDbContext db) =>
+        admin.MapDelete("/clients/{clientId:guid}/employees/{employeeId:guid}", async (Guid clientId, Guid employeeId, VisoHelpDbContext db) =>
         {
             var employee = await db.ClientEmployees
                 .FirstOrDefaultAsync(e => e.Id == employeeId && e.ClientId == clientId);
@@ -737,7 +739,7 @@ public static class V1Endpoints
             return Results.Ok(list);
         });
 
-        v1.MapPost("/analysts", async (CreateAnalystRequest body, VisoHelpDbContext db) =>
+        admin.MapPost("/analysts", async (CreateAnalystRequest body, VisoHelpDbContext db) =>
         {
             if (string.IsNullOrWhiteSpace(body.Name))
                 return Results.BadRequest(new { error = "Nome obrigatorio." });
@@ -772,7 +774,7 @@ public static class V1Endpoints
             return Results.Created($"/api/v1/analysts/{analyst.Id}", new { analyst.Id });
         });
 
-        v1.MapPatch("/analysts/{id:guid}", async (Guid id, PatchAnalystRequest body, VisoHelpDbContext db) =>
+        admin.MapPatch("/analysts/{id:guid}", async (Guid id, PatchAnalystRequest body, VisoHelpDbContext db) =>
         {
             var analyst = await db.Analysts.FirstOrDefaultAsync(a => a.Id == id);
             if (analyst is null)
@@ -808,7 +810,7 @@ public static class V1Endpoints
             return Results.NoContent();
         });
 
-        v1.MapDelete("/analysts/{id:guid}", async (Guid id, VisoHelpDbContext db) =>
+        admin.MapDelete("/analysts/{id:guid}", async (Guid id, VisoHelpDbContext db) =>
         {
             var analyst = await db.Analysts.FirstOrDefaultAsync(a => a.Id == id);
             if (analyst is null)

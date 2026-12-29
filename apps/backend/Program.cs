@@ -1,6 +1,8 @@
 using System.Text;
 using System.Text.Json;
+using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using VisoHelp.Api.Data;
@@ -51,15 +53,26 @@ builder.Services.AddCors(options =>
     });
 });
 
+// Segredos so via ambiente/user-secrets (Fase 0); nada versionado.
+// Falhar cedo e com mensagem clara em vez de subir inseguro ou quebrar no login.
+var connectionString = builder.Configuration.GetConnectionString("Postgres");
+if (string.IsNullOrWhiteSpace(connectionString))
+    throw new InvalidOperationException(
+        "ConnectionStrings:Postgres nao configurada. Defina via ambiente " +
+        "(ConnectionStrings__Postgres) ou `dotnet user-secrets` em Development.");
+
 builder.Services.AddDbContext<VisoHelpDbContext>(options =>
 {
-    var connectionString = builder.Configuration.GetConnectionString("Postgres");
     options.UseNpgsql(connectionString);
 });
 
 builder.Services.AddSingleton<JwtTokenIssuer>();
 var jwtSection = builder.Configuration.GetSection("Jwt");
 var jwtKey = jwtSection["Key"] ?? "";
+if (jwtKey.Length < 32)
+    throw new InvalidOperationException(
+        "Jwt:Key nao configurada ou com menos de 32 caracteres. Defina via ambiente " +
+        "(Jwt__Key) ou `dotnet user-secrets` em Development.");
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
     {
@@ -75,7 +88,46 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             ClockSkew = TimeSpan.FromMinutes(2)
         };
     });
-builder.Services.AddAuthorization();
+builder.Services.AddAuthorization(options =>
+{
+    // RBAC minimo (Fase 0): Admin = analista master; Analista = demais
+    // analistas autenticados; Cliente = portal publico (sem JWT, Fase 1).
+    options.AddPolicy("AdminOnly", policy => policy.RequireAssertion(ctx =>
+        ctx.User.HasClaim("role", AnalystRoles.Admin) ||
+        ctx.User.HasClaim("is_master", "true")));
+    options.AddPolicy("AnalistaOuAdmin", policy => policy.RequireAuthenticatedUser());
+});
+
+// Rate limit por IP nos endpoints publicos (Fase 0). Atras de proxy reverso,
+// o IP visto e o do proxy se X-Forwarded-For nao for confiavel/configurado.
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("auth", ctx => RateLimitPartition.GetFixedWindowLimiter(
+        ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 10,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0
+        }));
+    options.AddPolicy("public", ctx => RateLimitPartition.GetFixedWindowLimiter(
+        ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 60,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0
+        }));
+    options.AddPolicy("agent", ctx => RateLimitPartition.GetFixedWindowLimiter(
+        ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 120,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0
+        }));
+});
 
 var app = builder.Build();
 
@@ -93,6 +145,7 @@ if (!app.Environment.IsDevelopment())
     app.UseHttpsRedirection();
 }
 
+app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 

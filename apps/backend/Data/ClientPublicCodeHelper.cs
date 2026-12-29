@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
 using VisoHelp.Api.Domain;
 
@@ -14,8 +15,10 @@ public static class ClientPublicCodeHelper
     {
         for (var attempt = 0; attempt < 80; attempt++)
         {
-            var code = new string(Enumerable.Range(0, 5)
-                .Select(_ => Chars[Random.Shared.Next(Chars.Length)])
+            // 10 caracteres de alfabeto de 32 = ~50 bits; codigos antigos de
+            // 5 caracteres continuam validos na consulta, so os novos nascem longos.
+            var code = new string(Enumerable.Range(0, 10)
+                .Select(_ => Chars[RandomNumberGenerator.GetInt32(Chars.Length)])
                 .ToArray());
             var taken = await db.Clients.AnyAsync(
                 c => c.TenantId == tenantId && c.PublicCode == code, ct);
