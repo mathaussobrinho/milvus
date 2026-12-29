@@ -33,12 +33,12 @@ export function ToastViewport() {
       const id = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
       const item: ToastItem = {
         id,
-        durationMs: 3600,
+        durationMs: payload.variant === "error" ? 7000 : 3600,
         variant: "info",
         ...payload,
       };
 
-      setToasts((prev) => [...prev, item]);
+      setToasts((prev) => [...prev.slice(-3), item]);
       window.setTimeout(() => {
         setToasts((prev) => prev.filter((x) => x.id !== id));
       }, item.durationMs);
@@ -55,7 +55,7 @@ export function ToastViewport() {
       {toasts.map((t) => (
         <div
           key={t.id}
-          role="status"
+          role={t.variant === "error" ? "alert" : "status"}
           className={`vh-toast pointer-events-auto flex items-start gap-2.5 rounded-2xl border px-3 py-2 ${variantClasses(t.variant)}`}
         >
           <VariantIcon variant={t.variant} />

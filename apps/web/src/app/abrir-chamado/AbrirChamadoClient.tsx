@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   isTerminalStatus,
@@ -15,11 +15,10 @@ import {
   clearDeviceSession,
   clearRequesterAccess,
   exchangeDeviceToken,
-  loadDeviceSession,
   isRequesterTokenError,
-  loadRequesterAccess,
-  portalAuthParams,
+  loadDeviceSession,
   portalAuthHeaders,
+  portalAuthParams,
   readApiError,
   requestRequesterAccess,
   saveRequesterAccess,
@@ -28,10 +27,13 @@ import {
   type StoredRequesterAccess,
 } from "@/lib/portal-access";
 import { unwrapPaged } from "@/lib/pagination";
+import { matchesSearch } from "@/lib/text-search";
+import { ticketProtocol, type WithProtocol } from "@/lib/ticket-protocol";
+import { CheckCircle2, Search, UserPlus, Users } from "lucide-react";
 
 type ClientInfo = { id: string; name: string; publicCode: string };
 
-type PublicMyTicketItem = {
+type PublicMyTicketItem = WithProtocol & {
   id: string;
   title: string;
   status: string;
@@ -47,7 +49,7 @@ type PublicTicketComment = {
   createdAt: string;
 };
 
-type PublicTicketDetail = {
+type PublicTicketDetail = WithProtocol & {
   id: string;
   title: string;
   clientProvidedDescription: string | null;
@@ -59,81 +61,56 @@ type PublicTicketDetail = {
   comments: PublicTicketComment[];
 };
 
-function storageEmailKey(publicCode: string) {
-  return `visohelp_public_email_${publicCode.trim().toUpperCase()}`;
+/**
+ * Computador compartilhado: NADA de identificação da última pessoa fica
+ * salvo no navegador. A cada chamado a pessoa se identifica de novo
+ * (escolhe o nome na lista da empresa ou informa nome+e-mail novos) e,
+ * ao concluir, a identificação é limpa para a próxima pessoa.
+ * As chaves legadas de perfil/e-mail/primeiro-chamado são apagadas.
+ */
+function legacyPersonKeys(publicCode: string): string[] {
+  const code = publicCode.trim().toUpperCase();
+  return [
+    `visohelp_public_profile_${code}`,
+    `visohelp_public_email_${code}`,
+    `visohelp_public_first_ticket_${code}`,
+    `visohelp_public_agent_${code}`,
+  ];
 }
 
-function storageProfileKey(publicCode: string) {
-  return `visohelp_public_profile_${publicCode.trim().toUpperCase()}`;
-}
-
-function storageAgentKey(publicCode: string) {
-  return `visohelp_public_agent_${publicCode.trim().toUpperCase()}`;
-}
-
-function storageFirstTicketKey(publicCode: string) {
-  return `visohelp_public_first_ticket_${publicCode.trim().toUpperCase()}`;
+function purgeLegacyPersonData(publicCode: string) {
+  try {
+    for (const key of legacyPersonKeys(publicCode)) {
+      localStorage.removeItem(key);
+      sessionStorage.removeItem(key);
+    }
+  } catch {
+    /* ignore */
+  }
 }
 
 function clearPortalStorageForCode(publicCode: string) {
+  purgeLegacyPersonData(publicCode);
   try {
-    // Perfil e token vivem so na sessao da aba; o perfil legado em
-    // localStorage (ultimo solicitante) e apagado para nao vazar.
-    localStorage.removeItem(storageProfileKey(publicCode));
-    localStorage.removeItem(storageFirstTicketKey(publicCode));
-    sessionStorage.removeItem(storageProfileKey(publicCode));
-    sessionStorage.removeItem(storageEmailKey(publicCode));
     clearRequesterAccess(publicCode);
   } catch {
     /* ignore */
   }
 }
 
-type SavedRequesterProfile = {
+type PublicEmployee = {
+  id: string;
   name: string;
-  email: string;
-  phone: string;
-  department: string;
-  role: string;
+  department: string | null;
+  role: string | null;
+  email: string | null;
 };
 
-function parseStoredProfile(raw: string | null): SavedRequesterProfile | null {
-  if (!raw) return null;
-  try {
-    const j = JSON.parse(raw) as Partial<SavedRequesterProfile>;
-    const email = typeof j.email === "string" ? j.email.trim() : "";
-    const name = typeof j.name === "string" ? j.name.trim() : "";
-    if (!name || !email || !email.includes("@")) return null;
-    return {
-      name,
-      email,
-      phone: typeof j.phone === "string" ? j.phone.trim() : "",
-      department: typeof j.department === "string" ? j.department.trim() : "",
-      role: typeof j.role === "string" ? j.role.trim() : "",
-    };
-  } catch {
-    return null;
-  }
-}
-
-/** Flag explicita; migracao legacy: sem flag + sem agentKey na URL + perfil guardado => ja abriu chamado antes. */
-function getFirstTicketDoneFromStorage(
-  code: string,
-  agentKeyInUrl: string
-): boolean {
-  try {
-    const raw = localStorage.getItem(storageFirstTicketKey(code));
-    if (raw === "1") return true;
-    if (raw === "0") return false;
-    if (agentKeyInUrl.trim().length > 0) return false;
-    return (
-      parseStoredProfile(sessionStorage.getItem(storageProfileKey(code))) !==
-      null
-    );
-  } catch {
-    return false;
-  }
-}
+type Confirmation = {
+  ticketId: string;
+  protocol: string | null;
+  title: string;
+};
 
 export function AbrirChamadoClient() {
   const router = useRouter();
@@ -149,8 +126,13 @@ export function AbrirChamadoClient() {
   );
 
   const [publicCode, setPublicCode] = useState(keyFromUrl.toUpperCase());
+  const [codeInput, setCodeInput] = useState("");
   const [clientInfo, setClientInfo] = useState<ClientInfo | null>(null);
   const [loadingClient, setLoadingClient] = useState(false);
+  /** invalid = código não reconhecido; unavailable = API fora (não é culpa do código). */
+  const [clientState, setClientState] = useState<
+    "idle" | "loading" | "ok" | "invalid" | "unavailable"
+  >("idle");
   const [title, setTitle] = useState("");
   const [message, setMessage] = useState("");
   const [requesterName, setRequesterName] = useState("");
@@ -159,10 +141,15 @@ export function AbrirChamadoClient() {
   const [requesterDepartment, setRequesterDepartment] = useState("");
   const [requesterRole, setRequesterRole] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [savedProfile, setSavedProfile] = useState<SavedRequesterProfile | null>(
-    null
-  );
-  const [firstTicketDone, setFirstTicketDone] = useState(false);
+  const [employees, setEmployees] = useState<PublicEmployee[] | null>(null);
+  const [employeesUnavailable, setEmployeesUnavailable] = useState(false);
+  const [identityMode, setIdentityMode] = useState<"list" | "new">("new");
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState("");
+  const [employeeSearch, setEmployeeSearch] = useState("");
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
+  const [reopenBusy, setReopenBusy] = useState(false);
+  const [reopenError, setReopenError] = useState<string | null>(null);
+  const employeesLoadedRef = useRef(false);
 
   const [access, setAccess] = useState<StoredRequesterAccess | null>(null);
   const [deviceSession, setDeviceSession] =
@@ -189,31 +176,83 @@ export function AbrirChamadoClient() {
     const c = code.trim().toUpperCase();
     if (c.length < 3) {
       setClientInfo(null);
+      setClientState("idle");
       return;
     }
     setLoadingClient(true);
+    setClientState("loading");
     try {
-      const api = getApiBase();
       const res = await fetch(
-        `${api}/api/v1/public/client-by-code?code=${encodeURIComponent(c)}`,
-        { method: "GET", cache: "no-store" }
+        `${getApiBase()}/api/v1/public/client-by-code?code=${encodeURIComponent(c)}`,
+        { method: "GET", cache: "no-store" },
       );
-      if (res.status === 404) {
+      if (res.status === 404 || res.status === 400) {
         setClientInfo(null);
-        setLoadingClient(false);
+        setClientState("invalid");
         return;
       }
       if (!res.ok) {
         setClientInfo(null);
-        setLoadingClient(false);
+        setClientState("unavailable");
         return;
       }
-      const data = (await res.json()) as ClientInfo;
-      setClientInfo(data);
+      setClientInfo((await res.json()) as ClientInfo);
+      setClientState("ok");
     } catch {
       setClientInfo(null);
+      setClientState("unavailable");
     } finally {
       setLoadingClient(false);
+    }
+  }, []);
+
+  const loadEmployees = useCallback(async (code: string) => {
+    const c = code.trim().toUpperCase();
+    if (c.length < 3) return;
+    try {
+      const res = await fetch(
+        `${getApiBase()}/api/v1/public/employees?code=${encodeURIComponent(c)}`,
+        { method: "GET", cache: "no-store" },
+      );
+      if (!res.ok) {
+        setEmployees(null);
+        setEmployeesUnavailable(true);
+        setIdentityMode("new");
+        return;
+      }
+      const data = (await res.json()) as unknown;
+      const list = Array.isArray(data)
+        ? data
+        : data && typeof data === "object" && Array.isArray((data as { items?: unknown }).items)
+          ? (data as { items: unknown[] }).items
+          : [];
+      const normalized = list
+        .map((item) => {
+          if (!item || typeof item !== "object") return null;
+          const e = item as Record<string, unknown>;
+          const name = typeof e.name === "string" ? e.name.trim() : "";
+          const id = typeof e.id === "string" ? e.id : "";
+          if (!name || !id) return null;
+          return {
+            id,
+            name,
+            department: typeof e.department === "string" ? e.department : null,
+            role: typeof e.role === "string" ? e.role : null,
+            email: typeof e.email === "string" ? e.email : null,
+          } satisfies PublicEmployee;
+        })
+        .filter((e): e is PublicEmployee => e !== null)
+        .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
+      setEmployees(normalized);
+      setEmployeesUnavailable(false);
+      if (!employeesLoadedRef.current) {
+        employeesLoadedRef.current = true;
+        setIdentityMode(normalized.length > 0 ? "list" : "new");
+      }
+    } catch {
+      setEmployees(null);
+      setEmployeesUnavailable(true);
+      setIdentityMode("new");
     }
   }, []);
 
@@ -222,98 +261,21 @@ export function AbrirChamadoClient() {
   }, [keyFromUrl]);
 
   useEffect(() => {
-    void loadClient(publicCode);
+    const t = window.setTimeout(() => void loadClient(publicCode), 300);
+    return () => window.clearTimeout(t);
   }, [publicCode, loadClient]);
 
   useEffect(() => {
-    if (tabFromUrl === "meus") setTab("meus");
-    if (tabFromUrl === "novo") setTab("novo");
-  }, [tabFromUrl]);
+    if (clientState === "ok") void loadEmployees(publicCode);
+  }, [clientState, publicCode, loadEmployees]);
 
-  /** ?purge=1 remove todos os visohelp_public_* (igual a /limpar-dados-portal). */
   useEffect(() => {
-    if (purgeFromUrl !== "1" && purgeFromUrl !== "true") return;
-    try {
-      clearVisoHelpPortalAgentBrowserData();
-      setSavedProfile(null);
-      setFirstTicketDone(false);
-      setRequesterName("");
-      setRequesterEmail("");
-      setRequesterPhone("");
-      setRequesterDepartment("");
-      setRequesterRole("");
-      setAccess(null);
-      setAccessEmail("");
-      setAccessCode("");
-      setAccessStep("email");
-      setAccessMessage(null);
-      setAccessError(null);
-      setMyTickets(null);
-      setMyTicketsError(null);
-      setSelectedTicketId(null);
-      setDetail(null);
-      setTitle("");
-      setMessage("");
-      if (typeof window !== "undefined") {
-        const u = new URL(window.location.href);
-        u.searchParams.delete("purge");
-        router.replace(u.pathname + u.search + u.hash);
-      }
-    } catch {
-      /* ignore */
-    }
-  }, [purgeFromUrl, router]);
+    if (publicCode.trim().length >= 3) purgeLegacyPersonData(publicCode);
+  }, [publicCode]);
 
-  /** ?reset=1 forca limpar dados do portal neste codigo (ex.: perfil antigo sem visohelp_public_agent_*). */
-  useEffect(() => {
-    const code = publicCode.trim().toUpperCase();
-    if (code.length < 3) return;
-    if (resetFromUrl !== "1" && resetFromUrl !== "true") return;
-    try {
-      clearPortalStorageForCode(code);
-      localStorage.removeItem(storageAgentKey(code));
-      setSavedProfile(null);
-      setFirstTicketDone(false);
-      setRequesterName("");
-      setRequesterEmail("");
-      setRequesterPhone("");
-      setRequesterDepartment("");
-      setRequesterRole("");
-      setAccess(null);
-      setAccessEmail("");
-      setAccessCode("");
-      setAccessStep("email");
-      setAccessMessage(null);
-      setAccessError(null);
-      setMyTickets(null);
-      setMyTicketsError(null);
-      setSelectedTicketId(null);
-      setDetail(null);
-      setTitle("");
-      setMessage("");
-      if (typeof window !== "undefined") {
-        const u = new URL(window.location.href);
-        u.searchParams.delete("reset");
-        router.replace(u.pathname + u.search + u.hash);
-      }
-    } catch {
-      /* ignore */
-    }
-  }, [publicCode, resetFromUrl, router]);
-
-  /**
-   * Atalho novo: #deviceToken= (uso único, fragmento) vira sessão do
-   * dispositivo nesta aba. Legado: agentKey na URL não é mais salvo no
-   * navegador (localStorage) e sai da barra de endereço.
-   */
   useEffect(() => {
     const code = publicCode.trim().toUpperCase();
     if (code.length < 3 || typeof window === "undefined") return;
-    try {
-      localStorage.removeItem(storageAgentKey(code));
-    } catch {
-      /* ignore */
-    }
     const hash = new URLSearchParams(window.location.hash.replace(/^#/, ""));
     const deviceToken = hash.get("deviceToken")?.trim() ?? "";
     if (deviceToken) {
@@ -350,39 +312,77 @@ export function AbrirChamadoClient() {
   }, [publicCode, agentKeyFromUrl]);
 
   useEffect(() => {
+    if (tabFromUrl === "meus") setTab("meus");
+    if (tabFromUrl === "novo") setTab("novo");
+  }, [tabFromUrl]);
+
+  const clearIdentification = useCallback(() => {
     const code = publicCode.trim().toUpperCase();
-    if (code.length < 3) return;
-    const k = agentKeyFromUrl.trim();
+    if (code) clearPortalStorageForCode(code);
+    setRequesterName("");
+    setRequesterEmail("");
+    setRequesterPhone("");
+    setRequesterDepartment("");
+    setRequesterRole("");
+    setSelectedEmployeeId("");
+    setEmployeeSearch("");
+    setIdentityMode(employees && employees.length > 0 ? "list" : "new");
+    setAccess(null);
+    setAccessEmail("");
+    setAccessCode("");
+    setAccessStep("email");
+    setAccessMessage(null);
+    setAccessError(null);
+    setShowAccessPanel(false);
+    setMyTickets(null);
+    setMyTicketsError(null);
+    setSelectedTicketId(null);
+    setDetail(null);
+    setReplyBody("");
+  }, [publicCode, employees]);
+
+  useEffect(() => {
+    const purge = purgeFromUrl === "1" || purgeFromUrl === "true";
+    const reset = resetFromUrl === "1" || resetFromUrl === "true";
+    if (!purge && !reset) return;
     try {
-      // Perfil de pessoa não é restaurado de storage nenhum (PC
-      // compartilhado); apaga legados p/ não vazar o último solicitante.
-      localStorage.removeItem(storageProfileKey(code));
-      sessionStorage.removeItem(storageProfileKey(code));
+      if (purge) clearVisoHelpPortalAgentBrowserData();
+      const code = publicCode.trim().toUpperCase();
+      if (code) clearDeviceSession(code);
+      setDeviceSession(null);
+      clearIdentification();
+      setTitle("");
+      setMessage("");
+      setConfirmation(null);
+      const u = new URL(window.location.href);
+      u.searchParams.delete("purge");
+      u.searchParams.delete("reset");
+      router.replace(u.pathname + u.search + u.hash);
     } catch {
       /* ignore */
     }
-    setFirstTicketDone(getFirstTicketDoneFromStorage(code, k));
-    const storedAccess = loadRequesterAccess(code);
-    setAccess(storedAccess);
-    if (storedAccess) setAccessEmail(storedAccess.email);
-    // Sem restaurar nome/e-mail: cada solicitante se identifica de novo.
-    setSavedProfile(null);
-  }, [publicCode, agentKeyFromUrl]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [purgeFromUrl, resetFromUrl]);
 
-  // Sem prefill via /public/requester-profile: ele devolve o solicitante do
-  // ultimo chamado do dispositivo, o que vazaria dados de outra pessoa num
-  // PC compartilhado. Quem ja abriu chamado pede o codigo pelo e-mail.
+  useEffect(() => {
+    const code = publicCode.trim().toUpperCase();
+    if (code.length >= 3) clearRequesterAccess(code);
+  }, [publicCode]);
 
-  const agentKey = agentKeyFromUrl.trim();
-  const compactMode = savedProfile !== null && firstTicketDone;
+  const agentKey = "";
+  const devicePresent = Boolean(deviceSession);
+  const selectedEmployee =
+    employees?.find((e) => e.id === selectedEmployeeId) ?? null;
+  const filteredEmployees = (employees ?? []).filter((e) =>
+    matchesSearch(employeeSearch, e.name, e.department, e.role),
+  );
   const portalAuth: PortalAuth = {
     agentKey,
     requesterToken: access?.token ?? null,
     deviceSession: deviceSession?.session ?? null,
   };
-  const canListTickets = Boolean(agentKey || access || deviceSession);
+  const canListTickets = Boolean(devicePresent || access);
 
-  /** Codigo vencido/invalido: derruba o acesso e volta ao passo do e-mail. */
   const expireAccess = useCallback(
     (message: string) => {
       const code = publicCode.trim().toUpperCase();
@@ -407,7 +407,8 @@ export function AbrirChamadoClient() {
     ): Promise<boolean> => {
       const code = publicCode.trim().toUpperCase();
       const auth = authOverride ?? portalAuth;
-      if (!code || (!auth.agentKey && !auth.requesterToken && !auth.deviceSession)) return false;
+      if (!code || (!auth.agentKey && !auth.requesterToken && !auth.deviceSession))
+        return false;
       setMyTicketsLoading(true);
       if (page === 1) setMyTicketsError(null);
       try {
@@ -423,7 +424,12 @@ export function AbrirChamadoClient() {
             res,
             "Não foi possível carregar os chamados.",
           );
-          if (auth.requesterToken && !auth.agentKey && isRequesterTokenError(err)) {
+          if (
+            auth.requesterToken &&
+            !auth.agentKey &&
+            !auth.deviceSession &&
+            isRequesterTokenError(err)
+          ) {
             expireAccess(
               "Seu código de acesso expirou ou não confere. Peça um novo pelo e-mail.",
             );
@@ -448,9 +454,8 @@ export function AbrirChamadoClient() {
         setMyTicketsLoading(false);
       }
     },
-    // portalAuth e derivado de agentKey/access; deps explicitas abaixo.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [publicCode, agentKey, access, deviceSession, expireAccess],
+    [publicCode, deviceSession, access, expireAccess],
   );
 
   const fetchDetail = useCallback(
@@ -479,7 +484,7 @@ export function AbrirChamadoClient() {
             res,
             "Não foi possível carregar o chamado.",
           );
-          if (access && !agentKey && isRequesterTokenError(err)) {
+          if (access && !devicePresent && isRequesterTokenError(err)) {
             expireAccess(
               "Seu código de acesso expirou ou não confere. Peça um novo pelo e-mail.",
             );
@@ -499,7 +504,7 @@ export function AbrirChamadoClient() {
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [publicCode, agentKey, access, deviceSession, canListTickets, expireAccess],
+    [publicCode, devicePresent, access, canListTickets, expireAccess],
   );
 
   useEffect(() => {
@@ -542,13 +547,11 @@ export function AbrirChamadoClient() {
         setAccessError(result.message);
         return;
       }
-      // Resposta generica de proposito: nao revela se o e-mail existe.
       setAccessMessage(
         "Se esse e-mail estiver cadastrado neste cliente, enviamos um código de acesso para ele (vale 24 horas). Confira a caixa de entrada e o spam.",
       );
       setAccessStep("code");
       if (result.devToken) {
-        // So em ambiente de desenvolvimento o backend devolve o codigo.
         setAccessCode(result.devToken);
         setAccessMessage(
           "Ambiente de desenvolvimento: código preenchido automaticamente abaixo.",
@@ -576,7 +579,6 @@ export function AbrirChamadoClient() {
         deviceSession: deviceSession?.session ?? null,
       });
       if (!ok) {
-        // fetchMyTickets ja tratou expiracao; se sobrou erro de lista, e o codigo.
         setAccessError((prev) =>
           prev ??
           "Código inválido ou expirado. Confira o código ou peça um novo pelo e-mail.",
@@ -587,9 +589,9 @@ export function AbrirChamadoClient() {
         return;
       }
       setAccess(saveRequesterAccess(code, token, accessEmail));
-      if (agentKey || deviceSession)
+      if (devicePresent)
         void fetchMyTickets(1, {
-          agentKey,
+          agentKey: "",
           requesterToken: token,
           deviceSession: deviceSession?.session ?? null,
         });
@@ -602,36 +604,45 @@ export function AbrirChamadoClient() {
     }
   }
 
-  /** Sai do acesso por codigo e limpa o perfil da sessao (PC compartilhado). */
   function signOutRequester() {
-    const code = publicCode.trim().toUpperCase();
-    if (code) {
-      clearRequesterAccess(code);
-      clearDeviceSession(code);
-      setDeviceSession(null);
-      try {
-        sessionStorage.removeItem(storageProfileKey(code));
-        sessionStorage.removeItem(storageEmailKey(code));
-      } catch {
-        /* ignore */
+    clearIdentification();
+    setConfirmation(null);
+  }
+
+  async function reopenPortalTicket() {
+    if (!selectedTicketId) return;
+    setReopenBusy(true);
+    setReopenError(null);
+    try {
+      const res = await fetch(
+        `${getApiBase()}/api/v1/public/tickets/${selectedTicketId}/reopen`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            publicCode: publicCode.trim().toUpperCase(),
+            agentKey: null,
+            requesterToken: access?.token ?? null,
+            deviceSession: deviceSession?.session ?? null,
+          }),
+        },
+      );
+      if (!res.ok) {
+        const err = await readApiError(res, "Não foi possível reabrir o chamado agora.");
+        setReopenError(err);
+        showToast({ title: err, variant: "error" });
+        return;
       }
+      showToast({ title: "Chamado reaberto.", variant: "success" });
+      await fetchDetail(selectedTicketId);
+      void fetchMyTickets(1);
+    } catch {
+      const err = "Não foi possível conectar. Confira sua conexão e tente de novo.";
+      setReopenError(err);
+      showToast({ title: err, variant: "error" });
+    } finally {
+      setReopenBusy(false);
     }
-    setAccess(null);
-    setAccessCode("");
-    setAccessStep("email");
-    setAccessMessage(null);
-    setAccessError(null);
-    setShowAccessPanel(false);
-    setSavedProfile(null);
-    setRequesterName("");
-    setRequesterEmail("");
-    setRequesterPhone("");
-    setRequesterDepartment("");
-    setRequesterRole("");
-    setMyTickets(null);
-    setMyTicketsError(null);
-    setSelectedTicketId(null);
-    setDetail(null);
   }
 
   async function sendReply(e: React.FormEvent) {
@@ -662,7 +673,7 @@ export function AbrirChamadoClient() {
           body: JSON.stringify({
             publicCode: code,
             body: text,
-            agentKey: agentKey || null,
+            agentKey: null,
             requesterToken: access?.token ?? null,
             deviceSession: deviceSession?.session ?? null,
           }),
@@ -673,7 +684,7 @@ export function AbrirChamadoClient() {
           res,
           "Não foi possível enviar a resposta.",
         );
-        if (access && !agentKey && isRequesterTokenError(err)) {
+        if (access && !devicePresent && isRequesterTokenError(err)) {
           expireAccess(
             "Seu código de acesso expirou ou não confere. Peça um novo pelo e-mail para responder.",
           );
@@ -696,26 +707,6 @@ export function AbrirChamadoClient() {
     }
   }
 
-  function persistProfile(code: string, p: SavedRequesterProfile) {
-    try {
-      // Nome/e-mail da pessoa NUNCA são salvos no PC (nem sessionStorage):
-      // ficam só na memória desta aba e somem ao fechar/recarregar. Em PC
-      // compartilhado, cada solicitante se identifica por chamado.
-      sessionStorage.removeItem(storageProfileKey(code));
-      localStorage.setItem(storageFirstTicketKey(code), "1");
-    } catch {
-      /* ignore */
-    }
-    setSavedProfile(p);
-    setFirstTicketDone(true);
-    setRequesterName(p.name);
-    setRequesterEmail(p.email);
-    setRequesterPhone(p.phone);
-    setRequesterDepartment(p.department);
-    setRequesterRole(p.role);
-    setAccessEmail(p.email);
-  }
-
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
     const code = publicCode.trim().toUpperCase();
@@ -723,28 +714,41 @@ export function AbrirChamadoClient() {
       showToast({ title: "Preencha o título.", variant: "error" });
       return;
     }
-    const useCompact = compactMode;
-    const prof: SavedRequesterProfile = useCompact
-      ? savedProfile!
-      : {
-          name: requesterName.trim(),
-          email: requesterEmail.trim(),
-          phone: requesterPhone.trim(),
-          department: requesterDepartment.trim(),
-          role: requesterRole.trim(),
-        };
-    if (!useCompact) {
-      if (!prof.name || !prof.email) {
-        showToast({
-          title: "Preencha nome e e-mail do solicitante.",
-          variant: "error",
-        });
-        return;
-      }
-      if (!prof.email.includes("@")) {
-        showToast({ title: "E-mail inválido.", variant: "error" });
-        return;
-      }
+    const person =
+      identityMode === "list" && selectedEmployee
+        ? {
+            name: selectedEmployee.name,
+            email: requesterEmail.trim() || selectedEmployee.email || "",
+            phone: requesterPhone.trim(),
+            department: selectedEmployee.department ?? "",
+            role: selectedEmployee.role ?? "",
+            employeeId: selectedEmployee.id as string | null,
+          }
+        : {
+            name: requesterName.trim(),
+            email: requesterEmail.trim(),
+            phone: requesterPhone.trim(),
+            department: requesterDepartment.trim(),
+            role: requesterRole.trim(),
+            employeeId: null as string | null,
+          };
+    if (identityMode === "list" && !selectedEmployee) {
+      showToast({
+        title: "Escolha seu nome na lista ou toque em \u201csou novo por aqui\u201d.",
+        variant: "error",
+      });
+      return;
+    }
+    if (!person.name || !person.email) {
+      showToast({
+        title: "Preencha nome e e-mail de quem está abrindo o chamado.",
+        variant: "error",
+      });
+      return;
+    }
+    if (!person.email.includes("@")) {
+      showToast({ title: "E-mail inválido.", variant: "error" });
+      return;
     }
     if (!message.trim()) {
       showToast({
@@ -755,90 +759,133 @@ export function AbrirChamadoClient() {
     }
     setSubmitting(true);
     try {
-      const api = getApiBase();
       const body: Record<string, unknown> = {
         publicCode: code,
         title: title.trim(),
         clientMessage: message.trim(),
-        requesterName: prof.name,
-        requesterEmail: prof.email,
-        requesterPhone: prof.phone || null,
-        requesterDepartment: prof.department || null,
-        requesterRole: prof.role || null,
+        requesterName: person.name,
+        requesterEmail: person.email,
+        requesterPhone: person.phone || null,
+        requesterDepartment: person.department || null,
+        requesterRole: person.role || null,
+        requesterEmployeeId: person.employeeId,
       };
       if (deviceSession) body.deviceSession = deviceSession.session;
-      else if (agentKeyFromUrl) body.agentKey = agentKeyFromUrl;
 
-      const res = await fetch(`${api}/api/v1/public/tickets`, {
+      const res = await fetch(`${getApiBase()}/api/v1/public/tickets`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      const json = await res.json().catch(() => ({}));
+      const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
       if (!res.ok) {
         const err =
-          typeof json === "object" && json && "error" in json
-            ? String((json as { error: string }).error)
+          typeof json.error === "string" && json.error
+            ? json.error
             : "Não foi possível abrir o chamado.";
         showToast({ title: err, variant: "error" });
         return;
       }
-      showToast({ title: "Chamado registrado com sucesso.", variant: "success" });
+      const ticketId = typeof json.id === "string" ? json.id : "";
+      const submittedTitle = title.trim();
+      const submittedEmail = person.email;
+      setConfirmation({
+        ticketId,
+        protocol: ticketProtocol(json as WithProtocol),
+        title: submittedTitle,
+      });
       setTitle("");
       setMessage("");
-      persistProfile(code, prof);
-      setMyTickets(null);
-      setMyTicketsError(null);
-      if (!agentKey && !access && !deviceSession) {
-        setAccessStep("email");
-        setAccessError(null);
-        setAccessMessage(
-          "Para acompanhar e responder seus chamados aqui, peça o código de acesso: ele vai para o e-mail que você acabou de informar.",
-        );
-        setShowAccessPanel(true);
-      }
-      setTab("meus");
+      clearIdentification();
+      setAccessEmail(submittedEmail);
+      showToast({ title: "Chamado registrado com sucesso.", variant: "success" });
     } catch {
-      showToast({ title: "Não foi possível conectar. Confira sua conexão e tente de novo.", variant: "error" });
+      showToast({
+        title: "Não foi possível conectar. Confira sua conexão e tente de novo.",
+        variant: "error",
+      });
     } finally {
       setSubmitting(false);
     }
   }
 
-  if (!keyFromUrl) {
+  function applyCompanyCode(e: React.FormEvent) {
+    e.preventDefault();
+    const code = codeInput.trim().toUpperCase();
+    if (code.length < 3) {
+      showToast({ title: "Informe o código da empresa.", variant: "error" });
+      return;
+    }
+    setPublicCode(code);
+    const u = new URL(window.location.href);
+    u.searchParams.set("key", code);
+    u.searchParams.delete("agentKey");
+    router.replace(u.pathname + u.search + u.hash);
+  }
+
+  const companyCodeForm = (
+    <form onSubmit={applyCompanyCode} className="space-y-3">
+      <div>
+        <label
+          className="mb-1 block text-xs font-medium uppercase text-muted"
+          htmlFor="portal-codigo-empresa"
+        >
+          Código da empresa
+        </label>
+        <input
+          id="portal-codigo-empresa"
+          className="min-h-11 w-full rounded-xl border border-border bg-surface px-3 py-2 font-mono text-sm uppercase text-foreground outline-none ring-primary focus:ring-2"
+          value={codeInput}
+          onChange={(e) => setCodeInput(e.target.value.toUpperCase())}
+          maxLength={20}
+          autoComplete="off"
+          placeholder="Ex.: AB12CD34EF"
+        />
+        <p className="mt-1 text-xs text-muted">
+          É o código que a equipe de suporte passou para a sua empresa — ou abra
+          pelo atalho <strong>VisoHelp Abrir chamado</strong> na área de trabalho.
+        </p>
+      </div>
+      <button
+        type="submit"
+        className="w-full rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-on-primary shadow-sm transition hover:bg-primary-hover"
+      >
+        Continuar
+      </button>
+    </form>
+  );
+
+  if (!publicCode) {
     return (
       <div className="mx-auto flex min-h-[60vh] max-w-lg flex-col justify-center px-4 py-10">
-        <h1 className="mb-1 text-xl font-semibold text-foreground">
-          Abrir chamado
-        </h1>
-        <p className="mb-4 text-sm text-muted">
-          Para identificar o cliente, abra esta página pelo atalho{" "}
-          <strong>VisoHelp Abrir chamado</strong> na área de trabalho (instalado
-          com o agente) ou use o link que a equipe de suporte enviou para a sua empresa.{" "}
-
+        <h2 className="vh-display mb-1 text-2xl text-foreground">Abrir chamado</h2>
+        <p className="mb-5 text-sm text-muted">
+          Informe o código da sua empresa para começar. Não é necessário login.
         </p>
+        {companyCodeForm}
       </div>
     );
   }
 
+  const inputClass =
+    "min-h-11 w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-foreground outline-none ring-primary focus:ring-2";
+  const labelClass =
+    "mb-1 block text-xs font-medium uppercase tracking-wide text-muted";
+
   return (
     <div className="mx-auto flex min-h-[60vh] max-w-lg flex-col justify-center px-4 py-10">
-      <h1 className="mb-1 text-xl font-semibold text-foreground">
-        Abrir chamado
-      </h1>
+      <h2 className="vh-display mb-1 text-2xl text-foreground">Abrir chamado</h2>
       <p className="mb-4 text-sm text-muted">
-        {" "}
-        {compactMode
-            ? "Seus dados estão nesta sessão; basta título e mensagem para novos chamados."
-            : "Preencha seus dados e conte o problema. Não é necessário login."}
+        Diga quem você é neste chamado e conte o problema. Nada fica salvo neste
+        computador para a próxima pessoa.
       </p>
 
-      <div className="mb-6 flex gap-2 rounded-lg border border-border bg-surface p-1">
+      <div className="mb-6 flex gap-2 rounded-xl border border-border bg-surface p-1">
         <button
           type="button"
           onClick={() => setTab("novo")}
           aria-pressed={tab === "novo"}
-          className={`min-h-10 flex-1 rounded-md px-3 py-2 text-sm font-medium transition ${
+          className={`min-h-10 flex-1 rounded-lg px-3 py-2 text-sm font-semibold transition ${
             tab === "novo"
               ? "bg-primary text-on-primary shadow-sm"
               : "text-muted hover:bg-background"
@@ -850,7 +897,7 @@ export function AbrirChamadoClient() {
           type="button"
           onClick={() => setTab("meus")}
           aria-pressed={tab === "meus"}
-          className={`min-h-10 flex-1 rounded-md px-3 py-2 text-sm font-medium transition ${
+          className={`min-h-10 flex-1 rounded-lg px-3 py-2 text-sm font-semibold transition ${
             tab === "meus"
               ? "bg-primary text-on-primary shadow-sm"
               : "text-muted hover:bg-background"
@@ -860,119 +907,338 @@ export function AbrirChamadoClient() {
         </button>
       </div>
 
-      {tab === "novo" && compactMode && savedProfile && (
-        <div className="mb-4 flex flex-wrap items-center gap-2 text-sm">
-          <span className="rounded-lg border border-border bg-surface px-3 py-1.5 text-muted">
-            Abrindo como{" "}
-            <strong className="text-foreground">{savedProfile.name}</strong> (
-            {savedProfile.email})
-          </span>
-          <button
-            type="button"
-            onClick={signOutRequester}
-            className="min-h-10 rounded-lg border border-border bg-surface px-3 py-1.5 font-medium text-foreground transition hover:bg-background"
-          >
-            Não sou eu / trocar solicitante
-          </button>
-        </div>
+      {tab === "novo" && confirmation && (
+        <section
+          aria-label="Chamado registrado"
+          className="vh-card space-y-4 rounded-3xl p-6 text-center"
+          role="status"
+        >
+          <CheckCircle2 className="mx-auto h-12 w-12 text-success" aria-hidden />
+          <div>
+            <h3 className="vh-display text-xl text-foreground">
+              Chamado registrado!
+            </h3>
+            <p className="mt-1 text-sm text-muted">{confirmation.title}</p>
+          </div>
+          <div className="rounded-2xl bg-background/80 px-4 py-3">
+            <p className="text-xs font-semibold uppercase tracking-wide text-muted">
+              {confirmation.protocol ? "Protocolo" : "Referência do chamado"}
+            </p>
+            <p className="vh-display mt-0.5 text-3xl text-primary">
+              {confirmation.protocol ??
+                `#${confirmation.ticketId.slice(0, 8).toUpperCase()}`}
+            </p>
+            <p className="mt-1 text-xs text-muted">
+              Guarde este número para falar com o suporte. As respostas chegam
+              no seu e-mail.
+            </p>
+          </div>
+          <div className="grid gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setConfirmation(null);
+                setTab("meus");
+                if (!devicePresent && !access) {
+                  setAccessStep("email");
+                  setShowAccessPanel(true);
+                  setAccessMessage(
+                    "Para acompanhar aqui, peça o código de acesso: ele vai para o seu e-mail.",
+                  );
+                }
+              }}
+              className="min-h-11 rounded-xl bg-primary px-4 py-2.5 text-sm font-bold text-on-primary shadow-sm transition hover:bg-primary-hover"
+            >
+              Acompanhar meu chamado
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setConfirmation(null);
+                clearIdentification();
+              }}
+              className="min-h-11 rounded-xl border border-border bg-surface px-4 py-2.5 text-sm font-semibold text-foreground transition hover:bg-background"
+            >
+              Abrir outro chamado
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setConfirmation(null);
+                clearIdentification();
+                setTab("novo");
+              }}
+              className="min-h-11 rounded-xl px-4 py-2.5 text-sm font-semibold text-primary transition hover:bg-primary/10"
+            >
+              Concluir e limpar para a próxima pessoa
+            </button>
+          </div>
+        </section>
       )}
 
-      {tab === "novo" && (
+      {tab === "novo" && !confirmation && (
         <form onSubmit={onSubmit} className="space-y-4">
           {loadingClient && (
-            <p className="text-xs text-muted">Verificando cliente…</p>
+            <p className="text-xs text-muted">Verificando empresa…</p>
           )}
-          {!loadingClient && publicCode.trim().length >= 3 && !clientInfo && (
-            <p className="text-sm text-danger">
-              Não reconhecemos o código da empresa. Confira o link ou fale com o suporte.
-            </p>
-          )}
-          {clientInfo && (
-            <div className="rounded-lg border border-border bg-surface px-3 py-2 text-sm">
-              <span className="text-xs uppercase text-muted">Cliente</span>
-              <p className="font-medium text-primary">{clientInfo.name}</p>
+          {clientState === "invalid" && (
+            <div className="space-y-3 rounded-2xl border border-danger/40 bg-danger/10 p-4" role="alert">
+              <p className="text-sm text-danger">
+                Não reconhecemos o código da empresa. Confira o código e tente de novo.
+              </p>
+              {companyCodeForm}
             </div>
           )}
-          {!compactMode && (
-            <>
-              <div>
-                <label className="mb-1 block text-xs font-medium uppercase text-muted" htmlFor="portal-nome">
-                  Nome completo
-                </label>
-                <input
-                  className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground outline-none ring-primary focus:ring-2"
-                  id="portal-nome"
-                  value={requesterName}
-                  onChange={(e) => setRequesterName(e.target.value)}
-                  required
-                  maxLength={200}
-                  autoComplete="name"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium uppercase text-muted" htmlFor="portal-email">
-                  E-mail
-                </label>
-                <input
-                  type="email"
-                  className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground outline-none ring-primary focus:ring-2"
-                  id="portal-email"
-                  value={requesterEmail}
-                  onChange={(e) => setRequesterEmail(e.target.value)}
-                  required
-                  maxLength={200}
-                  autoComplete="email"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium uppercase text-muted" htmlFor="portal-telefone">
-                  Telefone
-                </label>
-                <input
-                  type="tel"
-                  className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground outline-none ring-primary focus:ring-2"
-                  id="portal-telefone"
-                  value={requesterPhone}
-                  onChange={(e) => setRequesterPhone(e.target.value)}
-                  maxLength={50}
-                  autoComplete="tel"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium uppercase text-muted" htmlFor="portal-setor">
-                  Setor
-                </label>
-                <input
-                  className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground outline-none ring-primary focus:ring-2"
-                  id="portal-setor"
-                  value={requesterDepartment}
-                  onChange={(e) => setRequesterDepartment(e.target.value)}
-                  maxLength={120}
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium uppercase text-muted" htmlFor="portal-cargo">
-                  Cargo
-                </label>
-                <input
-                  className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground outline-none ring-primary focus:ring-2"
-                  id="portal-cargo"
-                  value={requesterRole}
-                  onChange={(e) => setRequesterRole(e.target.value)}
-                  maxLength={120}
-                  placeholder="Opcional"
-                />
-              </div>
-            </>
+          {clientState === "unavailable" && (
+            <div className="space-y-3 rounded-2xl border border-warning/40 bg-warning/10 p-4" role="alert">
+              <p className="text-sm text-foreground">
+                Não foi possível conectar agora — isso não quer dizer que o
+                código esteja errado. Confira a conexão e tente de novo.
+              </p>
+              <button
+                type="button"
+                onClick={() => void loadClient(publicCode)}
+                className="min-h-10 rounded-lg border border-border bg-surface px-4 py-2 text-sm font-semibold text-foreground hover:bg-background"
+              >
+                Tentar de novo
+              </button>
+            </div>
           )}
+          {clientInfo && (
+            <div className="rounded-xl border border-border bg-surface px-3 py-2 text-sm">
+              <span className="text-xs uppercase text-muted">Empresa</span>
+              <p className="font-semibold text-primary">{clientInfo.name}</p>
+            </div>
+          )}
+          {deviceSession?.hostname ? (
+            <p className="text-xs text-muted">
+              Computador identificado: <strong>{deviceSession.hostname}</strong>
+            </p>
+          ) : null}
+
+          <fieldset className="space-y-3 rounded-2xl border border-border bg-surface p-4">
+            <legend className="flex items-center gap-2 px-1 text-sm font-bold text-foreground">
+              <Users className="h-4 w-4 text-primary" aria-hidden />
+              Quem está abrindo?
+            </legend>
+
+            {employees && employees.length > 0 ? (
+              <div className="grid grid-cols-2 gap-2" role="tablist" aria-label="Identificação">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={identityMode === "list"}
+                  onClick={() => setIdentityMode("list")}
+                  className={`flex min-h-11 items-center justify-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold transition ${
+                    identityMode === "list"
+                      ? "border-primary bg-primary text-on-primary shadow-sm"
+                      : "border-border bg-background text-foreground hover:border-primary/50"
+                  }`}
+                >
+                  <Users className="h-4 w-4" aria-hidden />
+                  Já trabalho aqui
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={identityMode === "new"}
+                  onClick={() => setIdentityMode("new")}
+                  className={`flex min-h-11 items-center justify-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold transition ${
+                    identityMode === "new"
+                      ? "border-primary bg-primary text-on-primary shadow-sm"
+                      : "border-border bg-background text-foreground hover:border-primary/50"
+                  }`}
+                >
+                  <UserPlus className="h-4 w-4" aria-hidden />
+                  Sou novo por aqui
+                </button>
+              </div>
+            ) : employeesUnavailable && clientInfo ? (
+              <p className="text-xs text-muted">
+                Informe seu nome e e-mail — o cadastro é criado na hora e fica
+                guardado no sistema, não neste computador.
+              </p>
+            ) : null}
+
+            {identityMode === "list" && employees && employees.length > 0 ? (
+              <div className="space-y-3">
+                <div className="relative">
+                  <Search
+                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
+                    aria-hidden
+                  />
+                  <input
+                    type="search"
+                    aria-label="Buscar seu nome"
+                    className={`${inputClass} pl-9`}
+                    value={employeeSearch}
+                    onChange={(e) => setEmployeeSearch(e.target.value)}
+                    placeholder="Buscar seu nome…"
+                    autoComplete="off"
+                  />
+                </div>
+                <ul className="max-h-56 space-y-1.5 overflow-y-auto pr-1" aria-label="Funcionários da empresa">
+                  {filteredEmployees.map((employee) => {
+                    const selected = selectedEmployeeId === employee.id;
+                    return (
+                      <li key={employee.id}>
+                        <button
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => {
+                            setSelectedEmployeeId(employee.id);
+                            setRequesterEmail(employee.email ?? "");
+                          }}
+                          className={`flex min-h-11 w-full items-center gap-3 rounded-xl border px-3 py-2 text-left transition ${
+                            selected
+                              ? "border-primary bg-primary/10 shadow-sm"
+                              : "border-border bg-background hover:border-primary/50"
+                          }`}
+                        >
+                          <span
+                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-teal-600 to-teal-800 text-xs font-bold text-white"
+                            aria-hidden
+                          >
+                            {employee.name
+                              .split(/\s+/)
+                              .slice(0, 2)
+                              .map((part) => part[0])
+                              .join("")
+                              .toUpperCase()}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm font-semibold text-foreground">
+                              {employee.name}
+                            </span>
+                            {employee.department || employee.role ? (
+                              <span className="block truncate text-xs text-muted">
+                                {[employee.department, employee.role]
+                                  .filter(Boolean)
+                                  .join(" · ")}
+                              </span>
+                            ) : null}
+                          </span>
+                          {selected ? (
+                            <CheckCircle2 className="h-5 w-5 shrink-0 text-primary" aria-hidden />
+                          ) : null}
+                        </button>
+                      </li>
+                    );
+                  })}
+                  {filteredEmployees.length === 0 ? (
+                    <li className="px-1 py-2 text-sm text-muted">
+                      Nenhum nome encontrado. Confira a busca ou toque em
+                      &quot;Sou novo por aqui&quot;.
+                    </li>
+                  ) : null}
+                </ul>
+                {selectedEmployee ? (
+                  <div>
+                    <label className={labelClass} htmlFor="portal-email-confirm">
+                      Confirme seu e-mail (as respostas chegam nele)
+                    </label>
+                    <input
+                      type="email"
+                      className={inputClass}
+                      id="portal-email-confirm"
+                      value={requesterEmail}
+                      onChange={(e) => setRequesterEmail(e.target.value)}
+                      required
+                      maxLength={200}
+                      autoComplete="email"
+                      placeholder="voce@empresa.com.br"
+                    />
+                  </div>
+                ) : null}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div>
+                  <label className={labelClass} htmlFor="portal-nome">
+                    Nome completo
+                  </label>
+                  <input
+                    className={inputClass}
+                    id="portal-nome"
+                    value={requesterName}
+                    onChange={(e) => setRequesterName(e.target.value)}
+                    required={identityMode === "new"}
+                    maxLength={200}
+                    autoComplete="name"
+                    placeholder="Seu nome"
+                  />
+                </div>
+                <div>
+                  <label className={labelClass} htmlFor="portal-email">
+                    E-mail (as respostas chegam nele)
+                  </label>
+                  <input
+                    type="email"
+                    className={inputClass}
+                    id="portal-email"
+                    value={requesterEmail}
+                    onChange={(e) => setRequesterEmail(e.target.value)}
+                    required={identityMode === "new"}
+                    maxLength={200}
+                    autoComplete="email"
+                    placeholder="voce@empresa.com.br"
+                  />
+                </div>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div>
+                    <label className={labelClass} htmlFor="portal-telefone">
+                      Telefone
+                    </label>
+                    <input
+                      type="tel"
+                      className={inputClass}
+                      id="portal-telefone"
+                      value={requesterPhone}
+                      onChange={(e) => setRequesterPhone(e.target.value)}
+                      maxLength={50}
+                      autoComplete="tel"
+                      placeholder="Opcional"
+                    />
+                  </div>
+                  <div>
+                    <label className={labelClass} htmlFor="portal-setor">
+                      Setor
+                    </label>
+                    <input
+                      className={inputClass}
+                      id="portal-setor"
+                      value={requesterDepartment}
+                      onChange={(e) => setRequesterDepartment(e.target.value)}
+                      maxLength={120}
+                      placeholder="Opcional"
+                    />
+                  </div>
+                  <div>
+                    <label className={labelClass} htmlFor="portal-cargo">
+                      Cargo
+                    </label>
+                    <input
+                      className={inputClass}
+                      id="portal-cargo"
+                      value={requesterRole}
+                      onChange={(e) => setRequesterRole(e.target.value)}
+                      maxLength={120}
+                      placeholder="Opcional"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+          </fieldset>
+
           <div>
-            <label className="mb-1 block text-xs font-medium uppercase text-muted" htmlFor="portal-titulo">
+            <label className={labelClass} htmlFor="portal-titulo">
               Título
             </label>
             <input
-              className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground outline-none ring-primary focus:ring-2"
+              className={inputClass}
               id="portal-titulo"
-                  value={title}
+              value={title}
               onChange={(e) => setTitle(e.target.value)}
               required
               maxLength={200}
@@ -980,26 +1246,30 @@ export function AbrirChamadoClient() {
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium uppercase text-muted" htmlFor="portal-mensagem">
+            <label className={labelClass} htmlFor="portal-mensagem">
               Mensagem
             </label>
             <textarea
-              className="min-h-[120px] w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground outline-none ring-primary focus:ring-2"
+              className="min-h-[120px] w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-foreground outline-none ring-primary focus:ring-2"
               id="portal-mensagem"
-                  value={message}
+              value={message}
               onChange={(e) => setMessage(e.target.value)}
               required
               maxLength={4000}
-              placeholder="Detalhes, horário, equipamento..."
+              placeholder="Detalhes, horário, equipamento…"
             />
           </div>
           <button
             type="submit"
             disabled={submitting || !clientInfo}
-            className="w-full rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-on-primary shadow-sm transition hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
+            className="min-h-12 w-full rounded-xl bg-primary px-4 py-3 text-sm font-bold text-on-primary shadow-sm transition hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
           >
             {submitting ? "Enviando…" : "Enviar chamado"}
           </button>
+          <p className="text-center text-xs text-muted">
+            Ao enviar, sua identificação sai desta tela — a próxima pessoa
+            começa do zero.
+          </p>
         </form>
       )}
 
@@ -1012,11 +1282,11 @@ export function AbrirChamadoClient() {
             </div>
           )}
           <p className="text-sm text-muted">
-            {agentKey && access ? (
+            {devicePresent && access ? (
               <>
                 Chamados deste computador e do seu e-mail ({access.email}).
               </>
-            ) : agentKey ? (
+            ) : devicePresent ? (
               <>
                 Chamados abertos neste computador (atalho VisoHelp). Para ver
                 também os chamados do seu e-mail, peça o código de acesso.
@@ -1047,7 +1317,7 @@ export function AbrirChamadoClient() {
               </button>
             </div>
           )}
-          {!access && agentKey && !showAccessPanel && (
+          {!access && devicePresent && !showAccessPanel && (
             <button
               type="button"
               onClick={() => setShowAccessPanel(true)}
@@ -1056,7 +1326,7 @@ export function AbrirChamadoClient() {
               Ver também chamados do meu e-mail
             </button>
           )}
-          {!access && (!agentKey || showAccessPanel) && clientInfo && (
+          {!access && (!devicePresent || showAccessPanel) && clientInfo && (
             <div className="space-y-3 rounded-xl border border-border bg-surface p-4">
               <h2 className="text-sm font-semibold text-foreground">
                 Acessar com código do e-mail
@@ -1156,11 +1426,17 @@ export function AbrirChamadoClient() {
           {!selectedTicketId && (
             <>
               {loadingClient && (
-                <p className="text-xs text-muted">Verificando cliente…</p>
+                <p className="text-xs text-muted">Verificando empresa…</p>
               )}
-              {!loadingClient && publicCode.trim().length >= 3 && !clientInfo && (
-                <p className="text-sm text-danger">
-                  Não reconhecemos o código da empresa. Confira o link ou fale com o suporte.
+              {clientState === "invalid" && (
+                <p className="text-sm text-danger" role="alert">
+                  Não reconhecemos o código da empresa. Confira o código na aba
+                  &quot;Novo chamado&quot;.
+                </p>
+              )}
+              {clientState === "unavailable" && (
+                <p className="text-sm text-foreground" role="alert">
+                  Não foi possível conectar agora. Confira a conexão e tente de novo.
                 </p>
               )}
               {clientInfo && canListTickets && (
@@ -1216,13 +1492,13 @@ export function AbrirChamadoClient() {
                   <table className="w-full min-w-[320px] text-left text-sm">
                     <thead className="border-b border-border bg-background text-xs uppercase text-muted">
                       <tr>
-                        <th className="whitespace-nowrap px-3 py-2 font-medium">
-                          Nº chamado
+                        <th scope="col" className="whitespace-nowrap px-3 py-2 font-medium">
+                          Protocolo
                         </th>
-                        <th className="min-w-[140px] px-3 py-2 font-medium">
+                        <th scope="col" className="min-w-[140px] px-3 py-2 font-medium">
                           Assunto
                         </th>
-                        <th className="whitespace-nowrap px-3 py-2 font-medium">
+                        <th scope="col" className="whitespace-nowrap px-3 py-2 font-medium">
                           Status
                         </th>
                       </tr>
@@ -1243,7 +1519,7 @@ export function AbrirChamadoClient() {
                           }}
                         >
                           <td className="whitespace-nowrap px-3 py-2.5 font-mono text-xs text-muted">
-                            #{shortTicketId(t.id)}
+                            {ticketProtocol(t) ?? `#${shortTicketId(t.id)}`}
                           </td>
                           <td className="px-3 py-2.5 font-medium text-foreground">
                             {t.title}
@@ -1298,7 +1574,9 @@ export function AbrirChamadoClient() {
                 <>
                   <div className="rounded-lg border border-border bg-surface px-3 py-3 text-sm">
                     <p className="font-mono text-xs text-muted">
-                      Chamado #{shortTicketId(detail.id)}
+                      {ticketProtocol(detail)
+                        ? `Protocolo ${ticketProtocol(detail)}`
+                        : `Chamado #${shortTicketId(detail.id)}`}
                     </p>
                     <h2 className="mt-1 text-base font-semibold text-foreground">
                       {detail.title}
@@ -1342,10 +1620,23 @@ export function AbrirChamadoClient() {
                     </ul>
                   </div>
                   {isTerminalStatus(detail.status) ? (
-                    <p className="rounded-lg border border-border bg-background/80 px-3 py-3 text-sm text-muted">
-                      Este chamado está encerrado (resolvido ou fechado) e não aceita mais
-                      mensagens nem pode ser reaberto por aqui.
-                    </p>
+                    <div className="space-y-3 rounded-xl border border-border bg-background/80 px-3 py-3">
+                      <p className="text-sm text-muted">
+                        Este chamado está encerrado. Se o problema voltou, reabra
+                        — o histórico continua no mesmo chamado.
+                      </p>
+                      {reopenError ? (
+                        <p className="text-sm text-danger" role="alert">{reopenError}</p>
+                      ) : null}
+                      <button
+                        type="button"
+                        onClick={() => void reopenPortalTicket()}
+                        disabled={reopenBusy}
+                        className="min-h-11 w-full rounded-xl bg-primary px-4 py-2.5 text-sm font-bold text-on-primary shadow-sm transition hover:bg-primary-hover disabled:opacity-50"
+                      >
+                        {reopenBusy ? "Reabrindo…" : "Reabrir chamado"}
+                      </button>
+                    </div>
                   ) : (
                     <form onSubmit={sendReply} className="space-y-2">
                       <label className="block text-xs font-medium uppercase text-muted" htmlFor="portal-resposta">

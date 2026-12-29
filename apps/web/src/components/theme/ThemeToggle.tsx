@@ -35,7 +35,7 @@ function subscribeTheme(onChange: () => void) {
   };
 }
 
-/** Botão visível de modo claro/escuro, persistido no navegador. */
+/** Botão de tema só com ícone (sol/lua), sem texto escrito; persistido no navegador. */
 export function ThemeToggle() {
   const dark = useSyncExternalStore(subscribeTheme, readEffectiveDark, () => false);
 
@@ -54,19 +54,17 @@ export function ThemeToggle() {
     <button
       type="button"
       onClick={toggle}
-      className="inline-flex min-h-10 items-center gap-2 rounded-full border border-border bg-surface px-3.5 py-2 text-sm font-semibold text-foreground shadow-sm transition-all hover:-translate-y-px hover:border-primary/50 hover:text-primary"
-      title={dark ? "Ativar modo claro" : "Ativar modo escuro"}
+      className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-full border border-border bg-surface p-2 text-foreground shadow-sm transition-all hover:-translate-y-px hover:border-primary/50 hover:text-primary"
       aria-pressed={dark}
       aria-label={dark ? "Ativar modo claro" : "Ativar modo escuro"}
     >
-      <span className="relative flex h-5 w-9 items-center rounded-full bg-primary/15 px-0.5" aria-hidden>
-        <span
-          className={`flex h-4 w-4 items-center justify-center rounded-full bg-primary text-on-primary transition-transform duration-200 ${dark ? "translate-x-4" : "translate-x-0"}`}
-        >
-          {dark ? <Moon className="h-3 w-3" /> : <Sun className="h-3 w-3" />}
-        </span>
+      <span
+        className="flex h-6 w-6 items-center justify-center rounded-full bg-primary/15 text-primary transition-transform duration-300"
+        style={{ transform: dark ? "rotate(360deg)" : "rotate(0deg)" }}
+        aria-hidden
+      >
+        {dark ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
       </span>
-      {dark ? "Modo escuro" : "Modo claro"}
     </button>
   );
 }

@@ -1,6 +1,7 @@
 "use client";
 
-import { apiFetch } from "@/lib/client-api";
+import { apiFetch, readApiErrorMessage } from "@/lib/client-api";
+import { ticketProtocol, type WithProtocol } from "@/lib/ticket-protocol";
 import { unwrapItems } from "@/lib/pagination";
 import { showToast } from "@/lib/toast";
 import { useRouter } from "next/navigation";
@@ -12,7 +13,10 @@ type DeviceOption = {
   id: string;
   hostname: string;
   clientName: string;
+  clientId: string | null;
 };
+
+type AnalystOption = { id: string; name: string };
 
 type ClientOption = {
   id: string;
@@ -35,6 +39,12 @@ export function NewTicketModal({ open, onClose }: Props) {
   const [requesterClientId, setRequesterClientId] = useState("");
   const [devices, setDevices] = useState<DeviceOption[]>([]);
   const [clients, setClients] = useState<ClientOption[]>([]);
+  const [analysts, setAnalysts] = useState<AnalystOption[]>([]);
+  const [assigneeId, setAssigneeId] = useState("");
+  const [requesterName, setRequesterName] = useState("");
+  const [requesterEmail, setRequesterEmail] = useState("");
+  const [requesterPhone, setRequesterPhone] = useState("");
+  const [requesterDepartment, setRequesterDepartment] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -43,22 +53,34 @@ export function NewTicketModal({ open, onClose }: Props) {
     let cancelled = false;
     (async () => {
       try {
-        const [dRes, cRes] = await Promise.all([
+        const [dRes, cRes, aRes] = await Promise.all([
           apiFetch("/api/v1/devices"),
           apiFetch("/api/v1/clients"),
+          apiFetch("/api/v1/analysts"),
         ]);
+        if (!cancelled && (!dRes.ok || !cRes.ok || !aRes.ok)) {
+          setError(
+            "Não foi possível carregar empresas, dispositivos ou analistas. Feche e abra de novo.",
+          );
+        }
+        if (aRes.ok && !cancelled) {
+          const data = unwrapItems<{ id: string; name: string }>(await aRes.json());
+          setAnalysts(data.map((x) => ({ id: x.id, name: x.name })));
+        }
         if (cancelled) return;
         if (dRes.ok) {
           const data = unwrapItems<{
             id: string;
             hostname: string;
             clientName: string;
+            clientId?: string | null;
           }>(await dRes.json());
           setDevices(
             data.map((x) => ({
               id: x.id,
               hostname: x.hostname,
               clientName: x.clientName,
+              clientId: x.clientId ?? null,
             })),
           );
         }
@@ -70,7 +92,8 @@ export function NewTicketModal({ open, onClose }: Props) {
           setClients(data.map((x) => ({ id: x.id, name: x.name })));
         }
       } catch {
-        /* lista vazia */
+        if (!cancelled)
+          setError("Não foi possível carregar as listas. Confira a conexão.");
       }
     })();
     return () => {
@@ -86,6 +109,11 @@ export function NewTicketModal({ open, onClose }: Props) {
       setPriority("medium");
       setDeviceId("");
       setRequesterClientId("");
+      setAssigneeId("");
+      setRequesterName("");
+      setRequesterEmail("");
+      setRequesterPhone("");
+      setRequesterDepartment("");
       setError(null);
       setLoading(false);
     }
@@ -98,17 +126,30 @@ export function NewTicketModal({ open, onClose }: Props) {
     setError(null);
     setLoading(true);
     if (!requesterClientId) {
-      setError("Selecione o solicitante (empresa cliente).");
+      setError("Selecione a empresa cliente.");
+      setLoading(false);
+      return;
+    }
+    if (requesterEmail.trim() && !requesterEmail.includes("@")) {
+      setError("E-mail do solicitante inválido.");
       setLoading(false);
       return;
     }
     try {
       const body: Record<string, unknown> = {
-        title,
+        title: title.trim(),
         clientMessage: clientMessage.trim() || null,
         internalNotes: internalNotes.trim() || null,
         priority,
         clientId: requesterClientId,
+        // Pessoa solicitante + responsável já na criação (contrato em
+        // docs/frontend-contratos-api.md). O responsável também é
+        // aplicado via PATCH logo abaixo, que o backend já aceita.
+        requesterName: requesterName.trim() || null,
+        requesterEmail: requesterEmail.trim() || null,
+        requesterPhone: requesterPhone.trim() || null,
+        requesterDepartment: requesterDepartment.trim() || null,
+        assigneeAnalystId: assigneeId || null,
       };
       if (deviceId) body.deviceId = deviceId;
       const res = await apiFetch("/api/v1/tickets", {
@@ -117,24 +158,54 @@ export function NewTicketModal({ open, onClose }: Props) {
         body: JSON.stringify(body),
       });
       if (!res.ok) {
-        const j = (await res.json().catch(() => null)) as { error?: string } | null;
-        const message = j?.error ?? "Falha ao criar chamado.";
+        const message = await readApiErrorMessage(res, "Falha ao criar chamado.");
         setError(message);
         showToast({ title: "Erro ao abrir chamado", description: message, variant: "error" });
         return;
       }
+      const created = (await res.json().catch(() => null)) as
+        | ({ id?: string } & Record<string, unknown>)
+        | null;
+      const createdId = typeof created?.id === "string" ? created.id : null;
+      // Responsável na criação: PATCH que o backend atual já aceita.
+      if (createdId && assigneeId) {
+        await apiFetch(`/api/v1/tickets/${createdId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ updateAssignee: true, assigneeAnalystId: assigneeId }),
+        }).catch(() => null);
+      }
+      // Pessoa solicitante nova entra no cadastro da empresa (funcionários),
+      // para aparecer na lista do portal e receber os avisos.
+      if (requesterName.trim()) {
+        await apiFetch(`/api/v1/clients/${requesterClientId}/employees`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: requesterName.trim(),
+            email: requesterEmail.trim() || null,
+            phone: requesterPhone.trim() || null,
+            department: requesterDepartment.trim() || null,
+            role: null,
+            isPrimary: false,
+          }),
+        }).catch(() => null);
+      }
+      const protocol = ticketProtocol(created as WithProtocol | null);
       onClose();
-      router.refresh();
       showToast({
-        title: "Chamado aberto",
+        title: protocol ? `Chamado ${protocol} aberto` : "Chamado aberto",
         description: "Chamado criado com sucesso.",
         variant: "success",
       });
+      // Abre o chamado novo (sem sumir atrás de filtro ativo).
+      if (createdId) router.push(`/tickets?ticket=${createdId}`);
+      router.refresh();
     } catch {
-      setError("Não foi possível conectar a API.");
+      setError("Não foi possível conectar. Confira sua conexão e tente de novo.");
       showToast({
         title: "Erro ao abrir chamado",
-        description: "Não foi possível conectar a API.",
+        description: "Não foi possível conectar. Confira sua conexão e tente de novo.",
         variant: "error",
       });
     } finally {
@@ -159,7 +230,7 @@ export function NewTicketModal({ open, onClose }: Props) {
               Novo chamado
             </h2>
             <p className="mt-0.5 text-sm text-muted">
-              Registre um chamado para a empresa cliente (solicitante obrigatório).
+              Registre um chamado para a empresa cliente, já com a pessoa solicitante e o responsável.
             </p>
           </div>
           <button
@@ -183,14 +254,17 @@ export function NewTicketModal({ open, onClose }: Props) {
                   className="text-xs font-medium uppercase tracking-wide text-muted"
                   htmlFor="nt-requester"
                 >
-                  Solicitante (empresa)
+                  Empresa cliente
                 </label>
                 <select
                   id="nt-requester"
                   required
                   className="mt-1.5 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
                   value={requesterClientId}
-                  onChange={(e) => setRequesterClientId(e.target.value)}
+                  onChange={(e) => {
+                    setRequesterClientId(e.target.value);
+                    setDeviceId("");
+                  }}
                 >
                   <option value="">Selecione a empresa</option>
                   {clients.map((c) => (
@@ -200,6 +274,63 @@ export function NewTicketModal({ open, onClose }: Props) {
                   ))}
                 </select>
               </div>
+              <fieldset className="space-y-3 rounded-xl border border-border bg-background/50 p-3">
+                <legend className="px-1 text-xs font-medium uppercase tracking-wide text-muted">
+                  Pessoa solicitante
+                </legend>
+                <div>
+                  <label className="text-xs text-muted" htmlFor="nt-req-name">Nome</label>
+                  <input
+                    id="nt-req-name"
+                    maxLength={200}
+                    autoComplete="name"
+                    className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted"
+                    value={requesterName}
+                    onChange={(e) => setRequesterName(e.target.value)}
+                    placeholder="Quem pediu (ex.: Maria do financeiro)"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs text-muted" htmlFor="nt-req-email">
+                    E-mail (recebe os avisos do chamado)
+                  </label>
+                  <input
+                    id="nt-req-email"
+                    type="email"
+                    maxLength={200}
+                    autoComplete="email"
+                    className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted"
+                    value={requesterEmail}
+                    onChange={(e) => setRequesterEmail(e.target.value)}
+                    placeholder="maria@empresa.com.br"
+                  />
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="text-xs text-muted" htmlFor="nt-req-phone">Telefone</label>
+                    <input
+                      id="nt-req-phone"
+                      type="tel"
+                      maxLength={50}
+                      className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted"
+                      value={requesterPhone}
+                      onChange={(e) => setRequesterPhone(e.target.value)}
+                      placeholder="Opcional"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs text-muted" htmlFor="nt-req-dept">Setor</label>
+                    <input
+                      id="nt-req-dept"
+                      maxLength={120}
+                      className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted"
+                      value={requesterDepartment}
+                      onChange={(e) => setRequesterDepartment(e.target.value)}
+                      placeholder="Opcional"
+                    />
+                  </div>
+                </div>
+              </fieldset>
               <div>
                 <label
                   className="text-xs font-medium uppercase tracking-wide text-muted"
@@ -212,6 +343,7 @@ export function NewTicketModal({ open, onClose }: Props) {
                   required
                   className="mt-1.5 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted"
                   value={title}
+                  maxLength={200}
                   onChange={(e) => setTitle(e.target.value)}
                   placeholder="Ex.: VPN caiu na unidade central"
                 />
@@ -231,6 +363,7 @@ export function NewTicketModal({ open, onClose }: Props) {
                   rows={4}
                   className="mt-1.5 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted"
                   value={clientMessage}
+                  maxLength={4000}
                   onChange={(e) => setClientMessage(e.target.value)}
                   placeholder="O que o cliente relatou..."
                 />
@@ -247,6 +380,7 @@ export function NewTicketModal({ open, onClose }: Props) {
                   rows={3}
                   className="mt-1.5 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted"
                   value={internalNotes}
+                  maxLength={4000}
                   onChange={(e) => setInternalNotes(e.target.value)}
                   placeholder="Notas da equipe..."
                 />
@@ -276,6 +410,27 @@ export function NewTicketModal({ open, onClose }: Props) {
               <div>
                 <label
                   className="text-xs font-medium uppercase tracking-wide text-muted"
+                  htmlFor="nt-assignee"
+                >
+                  Responsável (analista)
+                </label>
+                <select
+                  id="nt-assignee"
+                  className="mt-1.5 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
+                  value={assigneeId}
+                  onChange={(e) => setAssigneeId(e.target.value)}
+                >
+                  <option value="">Sem responsável por enquanto</option>
+                  {analysts.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label
+                  className="text-xs font-medium uppercase tracking-wide text-muted"
                   htmlFor="nt-device"
                 >
                   Dispositivo
@@ -287,11 +442,13 @@ export function NewTicketModal({ open, onClose }: Props) {
                   onChange={(e) => setDeviceId(e.target.value)}
                 >
                   <option value="">Nenhum</option>
-                  {devices.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.clientName} — {d.hostname}
-                    </option>
-                  ))}
+                  {devices
+                    .filter((d) => !requesterClientId || d.clientId === requesterClientId)
+                    .map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.hostname}
+                      </option>
+                    ))}
                 </select>
               </div>
             </div>

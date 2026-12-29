@@ -3,6 +3,7 @@
 import { ChevronDown, ChevronUp, Search } from "lucide-react";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { matchesSearch } from "@/lib/text-search";
 
 type ClientOpt = { id: string; name: string };
 
@@ -35,6 +36,19 @@ export function InventarioFiltersStrip({
   const barRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState<DropdownId>(null);
   const [clientSearch, setClientSearch] = useState("");
+  const [localSearch, setLocalSearch] = useState(searchQuery);
+  const [prevSearchQuery, setPrevSearchQuery] = useState(searchQuery);
+  if (prevSearchQuery !== searchQuery) {
+    setPrevSearchQuery(searchQuery);
+    if (searchQuery.trim() !== localSearch.trim()) setLocalSearch(searchQuery);
+  }
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      if (localSearch.trim() !== searchQuery.trim()) onSearchChange(localSearch);
+    }, 300);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [localSearch]);
 
   useEffect(() => {
     function onDocDown(e: MouseEvent) {
@@ -50,11 +64,10 @@ export function InventarioFiltersStrip({
     [clients],
   );
 
-  const filteredClients = useMemo(() => {
-    const q = clientSearch.trim().toLowerCase();
-    if (!q) return sortedClients;
-    return sortedClients.filter((c) => c.name.toLowerCase().includes(q));
-  }, [sortedClients, clientSearch]);
+  const filteredClients = useMemo(
+    () => sortedClients.filter((c) => matchesSearch(clientSearch, c.name)),
+    [sortedClients, clientSearch],
+  );
 
   const clientLabel = useMemo(() => {
     if (!filterClientId) return "Clientes";
@@ -97,8 +110,8 @@ export function InventarioFiltersStrip({
           <Search className="h-4 w-4 shrink-0 text-muted" aria-hidden />
           <input
             type="search"
-            value={searchQuery}
-            onChange={(e) => onSearchChange(e.target.value)}
+            value={localSearch}
+            onChange={(e) => setLocalSearch(e.target.value)}
             placeholder="Buscar"
             aria-label="Buscar"
             className="min-w-0 w-full bg-transparent text-xs text-foreground placeholder:text-muted outline-none"

@@ -15,6 +15,7 @@ import {
   LifeBuoy,
   MonitorSmartphone,
   Settings,
+  Trophy,
   UserCog,
   X,
   type LucideIcon,
@@ -28,6 +29,7 @@ type NavItem = { href: string; label: string; icon: LucideIcon };
 const mainNav: NavItem[] = [
   { href: "/dashboard", label: "Painel", icon: LayoutDashboard },
   { href: "/tickets", label: "Chamados", icon: LifeBuoy },
+  { href: "/ranking", label: "Ranking", icon: Trophy },
   { href: "/inventario", label: "Inventário", icon: MonitorSmartphone },
 ];
 
@@ -52,11 +54,13 @@ function NavLink({
   active,
   onNavigate,
   sub = false,
+  badge,
 }: {
   item: NavItem;
   active: boolean;
   onNavigate?: () => void;
   sub?: boolean;
+  badge?: number;
 }) {
   const Icon = item.icon;
   return (
@@ -68,12 +72,22 @@ function NavLink({
         sub ? "text-sm" : "text-sm"
       } ${
         active
-          ? "bg-gradient-to-r from-teal-600 to-teal-500 text-white shadow-md shadow-teal-600/25"
+          ? "bg-gradient-to-r from-teal-700 to-teal-600 text-white shadow-md shadow-teal-700/25"
           : "text-foreground/80 hover:bg-background hover:text-foreground"
       }`}
     >
       <Icon className="h-4.5 w-4.5 shrink-0" aria-hidden />
-      {item.label}
+      <span className="flex-1">{item.label}</span>
+      {badge && badge > 0 ? (
+        <span
+          className={`inline-flex min-w-6 items-center justify-center rounded-full px-1.5 py-0.5 text-[11px] font-bold ${
+            active ? "bg-white text-teal-800" : "bg-primary text-on-primary"
+          }`}
+          aria-label={`${badge} chamados novos aguardando atendimento`}
+        >
+          {badge > 99 ? "99+" : badge}
+        </span>
+      ) : null}
     </Link>
   );
 }
@@ -139,6 +153,37 @@ export function AppSidebar({
   );
   const [configOverride, setConfigOverride] = useState<boolean | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [newTickets, setNewTickets] = useState(0);
+
+  // Badge de chamados novos (abertos, aguardando atendimento):
+  // confere a cada 60s com a aba visível, sem recarregar a tela.
+  useEffect(() => {
+    let cancelled = false;
+    async function check() {
+      if (document.visibilityState === "hidden") return;
+      try {
+        const res = await apiFetch("/api/v1/tickets?status=open&page=1&pageSize=1");
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as { total?: unknown } | unknown[];
+        const total = Array.isArray(data)
+          ? data.length
+          : typeof data.total === "number"
+            ? data.total
+            : 0;
+        if (!cancelled) setNewTickets(total);
+      } catch {
+        /* badge é acessório: falha de rede não quebra o menu */
+      }
+    }
+    void check();
+    const timer = window.setInterval(() => void check(), 60_000);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [pathname]);
 
   useEffect(() => {
     let cancelled = false;
@@ -174,7 +219,7 @@ export function AppSidebar({
     <aside
       aria-label="Navegação principal"
       className={`fixed inset-y-0 left-0 z-40 flex w-64 shrink-0 flex-col border-r border-border bg-surface text-foreground shadow-xl transition-transform duration-200 lg:sticky lg:top-0 lg:h-screen lg:w-60 lg:translate-x-0 lg:shadow-none ${
-        mobileOpen ? "translate-x-0" : "-translate-x-full"
+        mobileOpen ? "translate-x-0" : "-translate-x-full max-lg:invisible"
       }`}
     >
       <div className="flex shrink-0 items-center justify-between border-b border-border px-4 py-4">
@@ -197,6 +242,7 @@ export function AppSidebar({
               item={item}
               active={isActive(item.href)}
               onNavigate={onCloseMobile}
+              badge={item.href === "/tickets" ? newTickets : undefined}
             />
           ))}
 
