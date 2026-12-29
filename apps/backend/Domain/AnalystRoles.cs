@@ -12,5 +12,14 @@ public static class AnalystRoles
     public const string Analista = "Analista";
     public const string Cliente = "Cliente";
 
-    public static string ForAnalyst(Analyst analyst) => analyst.IsMaster ? Admin : Analista;
+    public const string Service = "Service";
+
+    public static string ForAnalyst(Analyst analyst) =>
+        analyst.IsMaster || string.Equals(analyst.Role, Admin, StringComparison.OrdinalIgnoreCase)
+            ? Admin
+            : Analista;
+
+    public static bool IsValid(string? role) =>
+        string.Equals(role, Admin, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(role, Analista, StringComparison.OrdinalIgnoreCase);
 }
