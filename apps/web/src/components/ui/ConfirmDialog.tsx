@@ -77,7 +77,7 @@ export function ConfirmDialog({
             disabled={busy}
             className="min-h-10 rounded-lg bg-danger px-4 py-2 text-sm font-semibold text-on-danger hover:opacity-90 disabled:opacity-50"
           >
-            {busy ? "Excluindo…" : confirmLabel}
+            {busy ? "Aguarde…" : confirmLabel}
           </button>
         </div>
       </div>
