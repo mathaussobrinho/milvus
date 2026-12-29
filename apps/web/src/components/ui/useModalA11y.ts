@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type RefObject } from "react";
+
+const modalStack: RefObject<HTMLElement | null>[] = [];
 
 /**
  * Acessibilidade mínima de modal: Esc fecha, foco inicial dentro do
@@ -19,6 +21,11 @@ export function useModalA11y<T extends HTMLElement>(
 
   useEffect(() => {
     if (!active) return;
+    // Pilha de modais: só o do topo responde ao Esc/Tab (confirmar
+    // exclusão não fecha o detalhe atrás) e o fundo não rola.
+    modalStack.push(ref);
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     const previouslyFocused = document.activeElement as HTMLElement | null;
     const node = ref.current;
     const focusables = () =>
@@ -34,6 +41,7 @@ export function useModalA11y<T extends HTMLElement>(
     (first ?? node)?.focus?.();
 
     function onKeyDown(e: KeyboardEvent) {
+      if (modalStack[modalStack.length - 1] !== ref) return;
       if (e.key === "Escape") {
         e.preventDefault();
         onCloseRef.current();
@@ -56,6 +64,9 @@ export function useModalA11y<T extends HTMLElement>(
     document.addEventListener("keydown", onKeyDown, true);
     return () => {
       document.removeEventListener("keydown", onKeyDown, true);
+      const idx = modalStack.indexOf(ref);
+      if (idx >= 0) modalStack.splice(idx, 1);
+      if (modalStack.length === 0) document.body.style.overflow = previousOverflow;
       previouslyFocused?.focus?.();
     };
   }, [active]);

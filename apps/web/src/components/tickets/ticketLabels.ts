@@ -20,6 +20,9 @@ export const statusLabel: Record<string, string> = {
  */
 export type TicketRow = {
   id: string;
+  /** Protocolo humano (#1042) quando o backend expuser; ver lib/ticket-protocol. */
+  protocol?: string | number | null;
+  ticketNumber?: string | number | null;
   title: string;
   description: string | null;
   status: string;
@@ -154,7 +157,7 @@ export function columnForStatus(status: string): string {
   return "open";
 }
 
-/** Chamado encerrado: nao reabre nem aceita comentarios do cliente. */
+/** Chamado encerrado: não aceita comentários; reabertura é ação própria. */
 export function isTerminalStatus(status: string): boolean {
   const s = status.trim().toLowerCase();
   return s === "resolved" || s === "closed";

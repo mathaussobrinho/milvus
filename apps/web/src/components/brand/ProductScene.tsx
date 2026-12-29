@@ -25,12 +25,12 @@ export function ProductScene({ compact = false }: { compact?: boolean }) {
           </span>
           <span className="ml-auto inline-flex items-center gap-1.5 rounded-full bg-success/15 px-2.5 py-1 text-[11px] font-semibold text-success">
             <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-success" />
-            Operação ao vivo
+            Demonstração
           </span>
         </div>
 
         <div className="grid grid-cols-3 gap-3 p-4">
-          <div className="rounded-xl bg-gradient-to-br from-teal-500 to-teal-800 p-3 text-white shadow-lg">
+          <div className="rounded-xl bg-gradient-to-br from-teal-700 to-teal-900 p-3 text-white shadow-lg">
             <p className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide opacity-90">
               <LifeBuoy className="h-3.5 w-3.5" /> Abertos
             </p>

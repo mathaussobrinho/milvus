@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { InventarioFiltersStrip } from "@/components/inventario/InventarioFiltersStrip";
 import { DeviceDetailModal } from "@/components/inventario/DeviceDetailModal";
 import Link from "next/link";
+import { matchesSearch } from "@/lib/text-search";
 import { Download, SearchX } from "lucide-react";
 import { EmptyState } from "@/components/ui/States";
 import { Pagination, paginate } from "@/components/ui/Pagination";
@@ -64,29 +65,26 @@ export function InventarioWorkspace({ initialDevices, initialClients }: Props) {
       : "all";
 
   const filterSearchRaw = searchParams.get("q") ?? "";
-  const filterSearch = filterSearchRaw.trim().toLowerCase();
 
   const filtered = devices.filter((d) => {
       if (filterClientId && d.clientId !== filterClientId) return false;
       if (filterOnline === "online" && !d.isOnline) return false;
       if (filterOnline === "offline" && d.isOnline) return false;
-      if (filterSearch) {
-        const hay = [
+      if (
+        !matchesSearch(
+          filterSearchRaw,
           d.clientName,
           d.hostname,
           d.ipAddress,
           d.macAddress,
           d.username,
           d.operatingSystem,
-          d.antivirusSummary ?? "",
-          d.cpuSummary ?? "",
-          d.gpuSummary ?? "",
-          d.cpuTempC != null ? String(d.cpuTempC) : "",
-        ]
-          .join(" ")
-          .toLowerCase();
-        if (!hay.includes(filterSearch)) return false;
-      }
+          d.antivirusSummary,
+          d.cpuSummary,
+          d.gpuSummary,
+        )
+      )
+        return false;
       return true;
     });
 
@@ -132,7 +130,7 @@ export function InventarioWorkspace({ initialDevices, initialClients }: Props) {
   const setSearch = useCallback(
     (q: string) => {
       const p = new URLSearchParams(searchParams.toString());
-      if (q.trim()) p.set("q", q);
+      if (q.trim()) p.set("q", q); // sem trim: espaço entre palavras conta
       else p.delete("q");
       navigateWithQuery(p);
     },

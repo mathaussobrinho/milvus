@@ -235,7 +235,7 @@ export function IntegracaoManager() {
           Gerar chave de API
         </h2>
         <p className="mt-2 text-sm text-muted">
-          A chave permite que outra ferramenta (por exemplo, a Muse) acesse a
+          A chave permite que outra ferramenta (por exemplo, o CRM da empresa) acesse a
           API do VisoHelp em nome da sua empresa. Dê um nome para reconhecer
           onde ela será usada.
         </p>
@@ -255,7 +255,7 @@ export function IntegracaoManager() {
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Ex.: Muse"
+              placeholder="Ex.: integração do CRM"
               maxLength={200}
               className="min-h-10 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted focus:border-primary focus:outline-none"
             />

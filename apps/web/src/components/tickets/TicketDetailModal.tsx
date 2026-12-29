@@ -1,7 +1,8 @@
 "use client";
 
 import { isTerminalStatus } from "@/components/tickets/ticketLabels";
-import { apiFetch } from "@/lib/client-api";
+import { apiFetch, readApiErrorMessage } from "@/lib/client-api";
+import { ticketProtocol } from "@/lib/ticket-protocol";
 import { unwrapItems } from "@/lib/pagination";
 import { showToast } from "@/lib/toast";
 import { useRouter } from "next/navigation";
@@ -11,7 +12,10 @@ import {
   Mail,
   MonitorSmartphone,
   Phone,
+  Lock,
+  MessageSquareReply,
   RefreshCw,
+  RotateCcw,
   Timer,
   Trash2,
   UserRound,
@@ -24,6 +28,8 @@ import { SlaBadge } from "./SlaBadge";
 /** TicketDetailDto do backend (fase1-2), nomes reais dos campos. */
 export type TicketDetail = {
   id: string;
+  protocol?: string | number | null;
+  ticketNumber?: string | number | null;
   title: string;
   clientProvidedDescription: string | null;
   description: string | null;
@@ -76,7 +82,7 @@ export type TicketDetail = {
 };
 
 type ClientOption = { id: string; name: string };
-type DeviceOption = { id: string; hostname: string; clientName: string };
+type DeviceOption = { id: string; hostname: string; clientName: string; clientId: string | null };
 type AnalystOption = { id: string; name: string };
 
 type Props = {
@@ -89,7 +95,12 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
   const [detail, setDetail] = useState<TicketDetail | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [commentBody, setCommentBody] = useState("");
-  const [internalOnly, setInternalOnly] = useState(false);
+  // Padrão seguro: nota interna. Responder ao cliente é escolha explícita.
+  const [commentMode, setCommentMode] = useState<"internal" | "public">("internal");
+  const [commentError, setCommentError] = useState<string | null>(null);
+  const [reopening, setReopening] = useState(false);
+  const [optionsError, setOptionsError] = useState<string | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [tab, setTab] = useState<"detalhes" | "comentários">("detalhes");
   const [clients, setClients] = useState<ClientOption[]>([]);
@@ -114,11 +125,14 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
     try {
       const res = await apiFetch(`/api/v1/tickets/${ticketId}`);
       if (!res.ok) {
-        setLoadError("Não foi possível carregar o chamado.");
+        setLoadError(
+          await readApiErrorMessage(res, "Não foi possível carregar o chamado."),
+        );
         setDetail(null);
         return;
       }
       const data = (await res.json()) as TicketDetail;
+      if (data.id !== ticketId) return; // resposta de outro chamado: ignora
       setDetail(data);
       setEditTitle(data.title);
       setEditInternal(data.description ?? "");
@@ -134,14 +148,15 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
   }, [ticketId]);
 
   useEffect(() => {
-    if (!ticketId) {
-      setDetail(null);
-      setCommentBody("");
-      setInternalOnly(false);
-      setTab("detalhes");
-      return;
-    }
-    load();
+    // Trocar de chamado limpa tudo: nunca comentar/salvar no chamado anterior.
+    setDetail(null);
+    setLoadError(null);
+    setCommentBody("");
+    setCommentMode("internal");
+    setCommentError(null);
+    setSaveError(null);
+    setTab("detalhes");
+    if (ticketId) load();
   }, [ticketId, load]);
 
   useEffect(() => {
@@ -149,11 +164,25 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
     let cancelled = false;
     (async () => {
       try {
-        const [cRes, dRes, aRes] = await Promise.all([
+        const [cRes, dRes, aRes, pRes] = await Promise.all([
           apiFetch("/api/v1/clients"),
           apiFetch("/api/v1/devices"),
           apiFetch("/api/v1/analysts"),
+          apiFetch("/api/v1/account/profile"),
         ]);
+        if (!cancelled && (!cRes.ok || !dRes.ok || !aRes.ok)) {
+          setOptionsError(
+            "Não foi possível carregar empresas, dispositivos ou analistas. Feche e abra de novo para tentar outra vez.",
+          );
+        } else if (!cancelled) {
+          setOptionsError(null);
+        }
+        if (pRes.ok && !cancelled) {
+          const profile = (await pRes.json()) as { isMaster?: boolean; role?: string };
+          setIsAdmin(
+            Boolean(profile.isMaster) || (profile.role ?? "").toLowerCase() === "admin",
+          );
+        }
         if (cancelled) return;
         if (cRes.ok) {
           const list = unwrapItems<{ id: string; name: string }>(
@@ -166,12 +195,14 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
             id: string;
             hostname: string;
             clientName: string;
+            clientId?: string | null;
           }>(await dRes.json());
           setDevices(
             list.map((d) => ({
               id: d.id,
               hostname: d.hostname,
               clientName: d.clientName,
+              clientId: d.clientId ?? null,
             })),
           );
         }
@@ -182,7 +213,10 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
           setAnalysts(list.map((x) => ({ id: x.id, name: x.name })));
         }
       } catch {
-        /* ignore */
+        if (!cancelled)
+          setOptionsError(
+            "Não foi possível carregar empresas, dispositivos ou analistas. Confira a conexão.",
+          );
       }
     })();
     return () => {
@@ -190,33 +224,84 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
     };
   }, [ticketId]);
 
-  async function submitComment(e: React.FormEvent) {
-    e.preventDefault();
-    if (!ticketId || !commentBody.trim()) return;
-    if (detail && isTerminalStatus(detail.status)) {
-      showToast({
-        title: "Chamado encerrado; não é possível comentar.",
-        variant: "error",
-      });
+  async function submitComment(mode: "internal" | "public") {
+    if (!ticketId) return;
+    const text = commentBody.trim();
+    if (!text) {
+      setCommentError("Escreva a mensagem antes de enviar.");
       return;
     }
+    if (detail && isTerminalStatus(detail.status)) {
+      setCommentError("Chamado encerrado; reabra para voltar a comentar.");
+      return;
+    }
+    setCommentError(null);
     setSubmitting(true);
     try {
       const res = await apiFetch(`/api/v1/tickets/${ticketId}/comments`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          body: commentBody.trim(),
-          isInternalOnly: internalOnly,
-        }),
+        body: JSON.stringify({ body: text, isInternalOnly: mode === "internal" }),
       });
-      if (!res.ok) return;
+      if (!res.ok) {
+        // Erro visível e texto preservado: nada some em silêncio.
+        const message = await readApiErrorMessage(
+          res,
+          mode === "internal"
+            ? "Não foi possível salvar a nota interna."
+            : "Não foi possível enviar a resposta ao cliente.",
+        );
+        setCommentError(message);
+        showToast({ title: "Erro ao enviar", description: message, variant: "error" });
+        return;
+      }
       setCommentBody("");
-      setInternalOnly(false);
+      setCommentMode("internal");
+      showToast({
+        title: mode === "internal" ? "Nota interna salva" : "Resposta enviada ao cliente",
+        variant: "success",
+      });
       await load();
       router.refresh();
+    } catch {
+      const message = "Não foi possível conectar. Confira sua conexão e tente de novo.";
+      setCommentError(message);
+      showToast({ title: "Erro ao enviar", description: message, variant: "error" });
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function reopenTicket() {
+    if (!ticketId) return;
+    setReopening(true);
+    setCommentError(null);
+    try {
+      // Contrato esperado: POST /tickets/{id}/reopen (docs/frontend-contratos-api.md).
+      // Enquanto o backend não expõe, o erro aparece — nunca finge que reabriu.
+      const res = await apiFetch(`/api/v1/tickets/${ticketId}/reopen`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      if (!res.ok) {
+        const message = await readApiErrorMessage(
+          res,
+          "Não foi possível reabrir o chamado agora.",
+        );
+        setCommentError(message);
+        showToast({ title: "Erro ao reabrir", description: message, variant: "error" });
+        return;
+      }
+      showToast({ title: "Chamado reaberto", variant: "success" });
+      await load();
+      router.refresh();
+    } catch {
+      const message = "Não foi possível conectar. Confira sua conexão e tente de novo.";
+      setCommentError(message);
+      showToast({ title: "Erro ao reabrir", description: message, variant: "error" });
+    } finally {
+      setReopening(false);
     }
   }
 
@@ -314,7 +399,7 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
         <header className="flex shrink-0 items-start justify-between gap-3 border-b border-border px-5 py-4">
           <div className="min-w-0">
             <p className="font-mono text-xs text-primary">
-              #{ticketId.slice(0, 8).toUpperCase()}
+              {ticketProtocol(detail) ?? `#${ticketId.slice(0, 8).toUpperCase()}`}
             </p>
             <h2
               id="ticket-detail-title"
@@ -362,7 +447,7 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
                 : "text-foreground/70 hover:bg-background"
             }`}
           >
-            Comentarios
+            Comentários
             {detail ? (
               <span className="ml-1 rounded-full bg-primary/15 px-1.5 text-xs text-foreground">
                 {detail.comments.length}
@@ -472,6 +557,11 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
                 </p>
               </div>
 
+              {optionsError ? (
+                <p className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger" role="alert">
+                  {optionsError}
+                </p>
+              ) : null}
               <form className="space-y-4" onSubmit={saveTicketEdits}>
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">
                   Edição do chamado
@@ -484,6 +574,7 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
                     id="ed-title"
                     className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
                     value={editTitle}
+                    maxLength={200}
                     onChange={(e) => setEditTitle(e.target.value)}
                   />
                 </div>
@@ -496,6 +587,7 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
                     rows={4}
                     className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
                     value={editInternal}
+                    maxLength={4000}
                     onChange={(e) => setEditInternal(e.target.value)}
                     placeholder="Notas da equipe; visível conforme regras do chamado."
                   />
@@ -554,7 +646,10 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
                     required
                     className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
                     value={editClientId}
-                    onChange={(e) => setEditClientId(e.target.value)}
+                    onChange={(e) => {
+                      setEditClientId(e.target.value);
+                      setEditDeviceId("");
+                    }}
                   >
                     <option value="">Selecione</option>
                     {clients.map((c) => (
@@ -575,11 +670,13 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
                     onChange={(e) => setEditDeviceId(e.target.value)}
                   >
                     <option value="">Nenhum</option>
-                    {devices.map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.clientName} — {d.hostname}
-                      </option>
-                    ))}
+                    {devices
+                      .filter((d) => !editClientId || d.clientId === editClientId)
+                      .map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.hostname}
+                        </option>
+                      ))}
                   </select>
                 </div>
                 <div>
@@ -784,73 +881,135 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
               </ul>
 
               {detail && isTerminalStatus(detail.status) ? (
-                <p className="mt-4 border-t border-border pt-4 text-sm text-muted">
-                  Chamado encerrado: não é possível adicionar comentários nem reabrir o status.
-                </p>
+                <div className="space-y-3 border-t border-border pt-4">
+                  <p className="text-sm text-muted">
+                    Chamado encerrado: para voltar a conversar, reabra o chamado —
+                    o histórico continua no mesmo lugar.
+                  </p>
+                  {commentError ? (
+                    <p className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger" role="alert">
+                      {commentError}
+                    </p>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => void reopenTicket()}
+                    disabled={reopening}
+                    className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-on-primary hover:bg-primary-hover disabled:opacity-50"
+                  >
+                    <RotateCcw className="h-4 w-4" aria-hidden />
+                    {reopening ? "Reabrindo…" : "Reabrir chamado"}
+                  </button>
+                </div>
               ) : (
-                <form className="space-y-3 border-t border-border pt-4" onSubmit={submitComment}>
+                <div className="space-y-3 border-t border-border pt-4">
+                  <div
+                    className="grid grid-cols-2 gap-2"
+                    role="tablist"
+                    aria-label="Tipo de mensagem"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={commentMode === "public"}
+                      onClick={() => setCommentMode("public")}
+                      className={`flex min-h-11 items-center justify-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold transition ${
+                        commentMode === "public"
+                          ? "border-primary bg-primary text-on-primary shadow-sm"
+                          : "border-border bg-background text-foreground hover:border-primary/50"
+                      }`}
+                    >
+                      <MessageSquareReply className="h-4 w-4" aria-hidden />
+                      Responder ao cliente
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={commentMode === "internal"}
+                      onClick={() => setCommentMode("internal")}
+                      className={`flex min-h-11 items-center justify-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold transition ${
+                        commentMode === "internal"
+                          ? "border-warning bg-warning/15 text-foreground shadow-sm"
+                          : "border-border bg-background text-foreground hover:border-warning/60"
+                      }`}
+                    >
+                      <Lock className="h-4 w-4" aria-hidden />
+                      Nota interna
+                    </button>
+                  </div>
+                  <p
+                    className={`rounded-lg px-3 py-2 text-xs ${
+                      commentMode === "public"
+                        ? "bg-primary/10 text-foreground"
+                        : "bg-warning/10 text-foreground"
+                    }`}
+                    role="status"
+                  >
+                    {commentMode === "public"
+                      ? "O cliente vê esta mensagem no portal e recebe aviso por e-mail."
+                      : "Só a equipe vê. O cliente não recebe nada."}
+                  </p>
                   <label
                     htmlFor="ticket-comment-body"
-                    className="text-sm font-medium text-foreground"
+                    className="block text-sm font-medium text-foreground"
                   >
-                    Novo comentário
+                    {commentMode === "public" ? "Resposta ao cliente" : "Nota interna"}
                   </label>
                   <textarea
                     id="ticket-comment-body"
-                    required
                     rows={4}
-                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted"
-                    placeholder="Escreva o comentário..."
+                    maxLength={4000}
+                    className={`w-full rounded-xl border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted ${
+                      commentMode === "internal" ? "border-warning/50" : "border-border"
+                    }`}
+                    placeholder={
+                      commentMode === "public"
+                        ? "Escreva a resposta para o cliente… (Ctrl+Enter envia)"
+                        : "Anote para a equipe… (Ctrl+Enter salva)"
+                    }
                     value={commentBody}
                     onChange={(e) => setCommentBody(e.target.value)}
+                    onKeyDown={(e) => {
+                      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                        e.preventDefault();
+                        void submitComment(commentMode);
+                      }
+                    }}
                   />
-                  <fieldset className="space-y-2 text-sm text-foreground/80">
-                    <legend className="text-xs text-muted">Quem pode ver?</legend>
-                    <label className="flex cursor-pointer items-start gap-2">
-                      <input
-                        type="radio"
-                        name="vis"
-                        checked={!internalOnly}
-                        onChange={() => setInternalOnly(false)}
-                        className="mt-1"
-                      />
-                      <span>
-                        <span className="font-medium text-foreground">Cliente e analistas</span>
-                        <span className="block text-xs text-muted">
-                          Visível para a empresa (cliente) e para a equipe interna.
-                        </span>
-                      </span>
-                    </label>
-                    <label className="flex cursor-pointer items-start gap-2">
-                      <input
-                        type="radio"
-                        name="vis"
-                        checked={internalOnly}
-                        onChange={() => setInternalOnly(true)}
-                        className="mt-1"
-                      />
-                      <span>
-                        <span className="font-medium text-foreground">Somente analistas</span>
-                        <span className="block text-xs text-muted">
-                          Nota interna; o cliente não vê este comentário.
-                        </span>
-                      </span>
-                    </label>
-                  </fieldset>
+                  {commentError ? (
+                    <p className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger" role="alert">
+                      {commentError}
+                    </p>
+                  ) : null}
                   <button
-                    type="submit"
-                    disabled={submitting}
-                    className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-on-primary hover:bg-primary-hover disabled:opacity-50"
+                    type="button"
+                    onClick={() => void submitComment(commentMode)}
+                    disabled={submitting || !commentBody.trim()}
+                    className={`inline-flex min-h-11 items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold shadow-sm transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                      commentMode === "public"
+                        ? "bg-primary text-on-primary hover:bg-primary-hover"
+                        : "border border-warning/60 bg-warning/15 text-foreground hover:bg-warning/25"
+                    }`}
                   >
-                    {submitting ? "Enviando…" : "Publicar comentário"}
+                    {commentMode === "public" ? (
+                      <MessageSquareReply className="h-4 w-4" aria-hidden />
+                    ) : (
+                      <Lock className="h-4 w-4" aria-hidden />
+                    )}
+                    {submitting
+                      ? "Enviando…"
+                      : commentMode === "public"
+                        ? "Enviar resposta ao cliente"
+                        : "Salvar nota interna"}
                   </button>
-                </form>
+                </div>
               )}
             </div>
           )}
         </div>
 
         <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border px-5 py-3">
+          {isAdmin ? (
           <button
             type="button"
             onClick={() => setConfirmDelete(true)}
@@ -860,6 +1019,9 @@ export function TicketDetailModal({ ticketId, onClose }: Props) {
             <Trash2 className="h-4 w-4" aria-hidden />
             Excluir chamado
           </button>
+          ) : (
+            <span className="text-xs text-muted">Exclusão: só administrador.</span>
+          )}
           <button
             type="button"
             onClick={onClose}

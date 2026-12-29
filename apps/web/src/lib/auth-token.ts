@@ -25,11 +25,21 @@ export function persistAuthToken(token: string, maxAgeSeconds: number) {
   if (typeof window === "undefined") return;
   localStorage.setItem(AUTH_STORAGE_KEY, token);
   const maxAge = Math.max(60, maxAgeSeconds);
-  document.cookie = `${AUTH_COOKIE}=${encodeURIComponent(token)}; path=/; max-age=${maxAge}; SameSite=Lax`;
+  const secure = window.location.protocol === "https:" ? "; Secure" : "";
+  document.cookie = `${AUTH_COOKIE}=${encodeURIComponent(token)}; path=/; max-age=${maxAge}; SameSite=Lax${secure}`;
+}
+
+export function clearStoredTenantSlug() {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.removeItem(TENANT_SLUG_STORAGE_KEY);
+  } catch {
+    /* ignore */
+  }
 }
 
 export function clearAuthToken() {
   if (typeof window === "undefined") return;
   localStorage.removeItem(AUTH_STORAGE_KEY);
-  document.cookie = `${AUTH_COOKIE}=; path=/; max-age=0`;
+  document.cookie = `${AUTH_COOKIE}=; path=/; max-age=0; SameSite=Lax`;
 }

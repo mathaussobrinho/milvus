@@ -13,6 +13,8 @@ import {
   TicketsFiltersStrip,
 } from "./TicketsFiltersStrip";
 import { Plus, RefreshCw, SearchX } from "lucide-react";
+import { matchesSearch } from "@/lib/text-search";
+import { ticketProtocol } from "@/lib/ticket-protocol";
 import { EmptyState, ErrorState } from "@/components/ui/States";
 import { Pagination, paginate } from "@/components/ui/Pagination";
 import {
@@ -100,7 +102,14 @@ export function TicketsWorkspace({
     : null;
 
   const filterSearchRaw = searchParams.get("q") ?? "";
-  const filterSearch = filterSearchRaw.trim().toLowerCase();
+
+  // Filtro/busca novos voltam para a primeira página.
+  const filterKey = `${filterClientId ?? ""}|${filterAssignee ?? ""}|${filterStatus ?? ""}|${filterSearchRaw}`;
+  const [prevFilterKey, setPrevFilterKey] = useState(filterKey);
+  if (prevFilterKey !== filterKey) {
+    setPrevFilterKey(filterKey);
+    setPage(1);
+  }
 
   function mergeVisibleTicketUpdates(partial: TicketRow[]) {
     setOverrides((prev) => {
@@ -118,21 +127,22 @@ export function TicketsWorkspace({
         return false;
       }
       if (filterStatus && t.status !== filterStatus) return false;
-      if (filterSearch) {
-        const idCompact = t.id.replace(/-/g, "").toLowerCase();
-        const idShort = idCompact.slice(0, 8);
-        const hay = [
-          t.title,
-          t.description ?? "",
-          t.clientName ?? "",
-          t.assigneeName ?? "",
-          idShort,
-          idCompact,
-          t.id.toLowerCase(),
-        ]
-          .join(" ")
-          .toLowerCase();
-        if (!hay.includes(filterSearch)) return false;
+      if (filterSearchRaw.trim()) {
+        const idCompact = t.id.replace(/-/g, "");
+        if (
+          !matchesSearch(
+            filterSearchRaw,
+            t.title,
+            t.description,
+            t.clientName,
+            t.assigneeName,
+            ticketProtocol(t),
+            idCompact.slice(0, 8),
+            idCompact,
+            t.id,
+          )
+        )
+          return false;
       }
       return true;
     });
@@ -187,8 +197,8 @@ export function TicketsWorkspace({
 
   function setFilterSearch(value: string) {
     const q = new URLSearchParams(searchParams.toString());
-    const t = value.trim();
-    if (t) q.set("q", t);
+    // Sem trim ao gravar: o espaço entre palavras faz parte da busca.
+    if (value.trim()) q.set("q", value);
     else q.delete("q");
     navigateWithTicketQuery(q);
   }
@@ -262,8 +272,8 @@ export function TicketsWorkspace({
 
   const countLabel =
     filteredTickets.length === tickets.length
-      ? `${tickets.length} chamado(s)`
-      : `${filteredTickets.length} de ${tickets.length} chamado(s)`;
+      ? `${tickets.length} ${tickets.length === 1 ? "chamado" : "chamados"}`
+      : `${filteredTickets.length} de ${tickets.length} chamados`;
 
   return (
     <div className="flex-1 p-4 sm:p-6">

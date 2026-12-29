@@ -5,10 +5,18 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { getApiBase } from "@/lib/api-base";
 import {
+  clearStoredTenantSlug,
   getStoredTenantSlug,
   persistAuthToken,
   persistTenantSlug,
 } from "@/lib/auth-token";
+
+/** Só caminho interno: rejeita //host e /\host (open redirect). */
+function safeNextPath(next: string | null): string {
+  if (!next || !next.startsWith("/") || next.startsWith("//") || next.startsWith("/\\"))
+    return "/dashboard";
+  return next;
+}
 
 type LoginResponse = {
   accessToken: string;
@@ -27,7 +35,8 @@ type LoginResponse = {
 export function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const nextPath = searchParams.get("next") ?? "/dashboard";
+  const nextPath = safeNextPath(searchParams.get("next"));
+  const sessionExpired = searchParams.get("sessao") === "expirada";
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -43,7 +52,11 @@ export function LoginForm() {
       setTenantSlug(fromUrl);
       setNeedsTenantSlug(true);
     } else {
-      setTenantSlug(getStoredTenantSlug());
+      // Slug salvo fica visível e editável: em PC compartilhado ele não
+      // pode travar o login de outra empresa sem campo para corrigir.
+      const stored = getStoredTenantSlug();
+      setTenantSlug(stored);
+      if (stored) setNeedsTenantSlug(true);
     }
   }, [searchParams]);
 
@@ -84,10 +97,15 @@ export function LoginForm() {
       const data = (await res.json()) as LoginResponse;
       persistAuthToken(data.accessToken, data.expiresIn);
       persistTenantSlug(data.tenant?.id ?? data.analyst.tenantId);
-      router.push(nextPath.startsWith("/") ? nextPath : "/dashboard");
+      // Senha provisória: vai direto trocar, sem cair no painel antes.
+      router.push(
+        data.analyst.mustChangePassword
+          ? "/configuracoes/perfil?trocar-senha=1"
+          : nextPath,
+      );
       router.refresh();
     } catch {
-      setError("Falha de rede. Verifique se a API esta no ar.");
+      setError("Não foi possível conectar. Confira sua conexão e tente de novo.");
     } finally {
       setBusy(false);
     }
@@ -99,6 +117,12 @@ export function LoginForm() {
       <p className="mt-1 text-sm text-muted">
         Acesse o painel com seu e-mail corporativo.
       </p>
+
+      {sessionExpired ? (
+        <p className="mt-4 rounded-xl border border-warning/40 bg-warning/10 px-3.5 py-2.5 text-sm text-foreground" role="status">
+          Sua sessão expirou. Entre de novo para continuar de onde parou.
+        </p>
+      ) : null}
 
       <form className="mt-6 space-y-4" onSubmit={onSubmit}>
         <div>
@@ -140,7 +164,6 @@ export function LoginForm() {
             <input
               id="tenant-slug"
               autoComplete="organization"
-              required
               placeholder="ex.: minha-empresa"
               className="mt-1 w-full rounded-xl border border-border bg-background px-3.5 py-3 text-sm text-foreground outline-none ring-primary focus:border-primary focus:ring-1"
               value={tenantSlug}
@@ -148,7 +171,18 @@ export function LoginForm() {
             />
             <p className="mt-1 text-xs text-muted">
               É o identificador criado no cadastro da empresa (veio no e-mail
-              de boas-vindas).
+              de boas-vindas).{" "}
+              <button
+                type="button"
+                className="font-medium text-primary hover:underline"
+                onClick={() => {
+                  clearStoredTenantSlug();
+                  setTenantSlug("");
+                  setNeedsTenantSlug(false);
+                }}
+              >
+                Entrar em outra empresa
+              </button>
             </p>
           </div>
         ) : null}
@@ -160,7 +194,7 @@ export function LoginForm() {
         <button
           type="submit"
           disabled={busy}
-          className="w-full rounded-full bg-gradient-to-r from-teal-600 to-teal-500 py-3 text-sm font-bold text-white shadow-lg shadow-teal-600/25 transition hover:-translate-y-px hover:shadow-xl disabled:opacity-50"
+          className="w-full rounded-full bg-gradient-to-r from-teal-700 to-teal-600 py-3 text-sm font-bold text-white shadow-lg shadow-teal-600/25 transition hover:-translate-y-px hover:shadow-xl disabled:opacity-50"
         >
           {busy ? "Entrando..." : "Entrar"}
         </button>
