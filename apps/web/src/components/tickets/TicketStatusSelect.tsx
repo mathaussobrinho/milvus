@@ -36,7 +36,7 @@ export function TicketStatusSelect({
     if (next === value) return;
     if (isTerminalStatus(current) && !isTerminalStatus(next)) {
       showToast({
-        title: "Chamado encerrado nao pode ser reaberto.",
+        title: "Chamado encerrado não pode ser reaberto.",
         variant: "error",
       });
       return;
@@ -51,7 +51,7 @@ export function TicketStatusSelect({
       if (!res.ok) {
         const j = (await res.json().catch(() => null)) as { error?: string } | null;
         showToast({
-          title: j?.error ?? "Nao foi possivel alterar o status.",
+          title: j?.error ?? "Não foi possível alterar o status.",
           variant: "error",
         });
         return;
@@ -69,7 +69,7 @@ export function TicketStatusSelect({
       value={value}
       disabled={pending}
       onChange={(e) => void onChange(e.target.value)}
-      aria-label={`Status do ticket ${label}`}
+      aria-label={`Status do chamado ${label}`}
     >
       {options.map((o) => (
         <option

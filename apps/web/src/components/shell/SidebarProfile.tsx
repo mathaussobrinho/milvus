@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { apiFetch } from "@/lib/client-api";
 import { clearAuthToken } from "@/lib/auth-token";
+import { LogOut } from "lucide-react";
 
 type Profile = {
   name: string;
@@ -28,12 +29,25 @@ export function SidebarProfile() {
   }, []);
 
   useEffect(() => {
-    load();
-  }, [load]);
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await apiFetch("/api/v1/account/profile");
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as Profile;
+        if (!cancelled) setProfile(data);
+      } catch {
+        /* ignore */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     function onRefresh() {
-      load();
+      void load();
     }
     window.addEventListener("visohelp-profile-changed", onRefresh);
     return () => window.removeEventListener("visohelp-profile-changed", onRefresh);
@@ -53,7 +67,7 @@ export function SidebarProfile() {
         href="/configuracoes/perfil"
         className="flex flex-col items-center gap-2 rounded-lg px-1 py-2 text-center transition hover:bg-primary/5"
       >
-        <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-full border-2 border-primary/50 bg-background shadow-[0_0_0_1px_rgba(0,72,255,0.2)]">
+        <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-full border-2 border-primary/50 bg-background shadow-sm">
           {profile?.avatarDataUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
@@ -71,9 +85,9 @@ export function SidebarProfile() {
           <p className="truncate text-sm font-semibold text-foreground">
             {profile?.name ?? "..."}
           </p>
-          <p className="truncate text-[10px] text-muted">{profile?.email}</p>
+          <p className="truncate text-xs text-muted">{profile?.email}</p>
         </div>
-        <span className="text-[10px] font-medium uppercase tracking-wider text-primary">
+        <span className="text-xs font-medium uppercase tracking-wider text-primary">
           Editar perfil
         </span>
       </Link>
@@ -83,23 +97,7 @@ export function SidebarProfile() {
         onClick={logout}
         className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg border border-danger/45 bg-danger/10 py-2.5 text-sm font-semibold text-danger shadow-sm transition hover:bg-danger/18 hover:border-danger/60"
       >
-        <svg
-          xmlns="http://www.w3.org/2000/svg"
-          width="16"
-          height="16"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          className="opacity-90"
-          aria-hidden
-        >
-          <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
-          <polyline points="16 17 21 12 16 7" />
-          <line x1="21" x2="9" y1="12" y2="12" />
-        </svg>
+        <LogOut className="h-4 w-4" aria-hidden />
         Sair da conta
       </button>
     </div>

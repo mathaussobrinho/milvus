@@ -1,5 +1,7 @@
 "use client";
 
+import { ChevronDown, ChevronUp, Search } from "lucide-react";
+
 import { useEffect, useMemo, useRef, useState } from "react";
 import { statusLabel } from "@/components/tickets/ticketLabels";
 
@@ -25,25 +27,6 @@ type Props = {
 
 const STATUS_KEYS = Object.keys(statusLabel) as (keyof typeof statusLabel)[];
 
-function SearchIcon({ className }: { className?: string }) {
-  return (
-    <svg
-      className={className}
-      width="14"
-      height="14"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden
-    >
-      <circle cx="11" cy="11" r="8" />
-      <path d="m21 21-4.3-4.3" />
-    </svg>
-  );
-}
 
 type DropdownId = "client" | "analyst" | "status" | null;
 
@@ -74,10 +57,6 @@ export function TicketsFiltersStrip({
     return () => document.removeEventListener("mousedown", onDocDown);
   }, []);
 
-  useEffect(() => {
-    if (open !== "client") setClientSearch("");
-    if (open !== "analyst") setAnalystSearch("");
-  }, [open]);
 
   const sortedClients = useMemo(
     () => [...clients].sort((a, b) => a.name.localeCompare(b.name, "pt-BR")),
@@ -111,7 +90,7 @@ export function TicketsFiltersStrip({
 
   const analystLabel = useMemo(() => {
     if (!filterAssignee) return "Analista";
-    if (filterAssignee === TICKET_FILTER_ASSIGNEE_NONE) return "Sem responsavel";
+    if (filterAssignee === TICKET_FILTER_ASSIGNEE_NONE) return "Sem responsável";
     const a = analysts.find((x) => x.id === filterAssignee);
     if (!a) return "Analista";
     const short =
@@ -125,6 +104,8 @@ export function TicketsFiltersStrip({
   }, [filterStatus]);
 
   function toggle(next: Exclude<DropdownId, null>) {
+    setClientSearch("");
+    setAnalystSearch("");
     setOpen((o) => (o === next ? null : next));
   }
 
@@ -144,10 +125,10 @@ export function TicketsFiltersStrip({
   }
 
   const triggerClass =
-    "flex shrink-0 items-center gap-1 rounded-md px-2 py-2 text-xs font-medium text-foreground transition-colors hover:bg-background";
+    "flex min-h-10 shrink-0 items-center gap-1 rounded-md px-2.5 py-2 text-sm font-medium text-foreground transition-colors hover:bg-background";
 
   const itemClass = (active: boolean) =>
-    `block w-full px-3 py-2 text-left text-sm ${
+    `block min-h-10 w-full px-3 py-2 text-left text-sm ${
       active
         ? "bg-primary/10 font-medium text-primary"
         : "text-foreground/90 hover:bg-background"
@@ -156,13 +137,14 @@ export function TicketsFiltersStrip({
   return (
     <div ref={barRef} className="relative mb-4">
       <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-surface px-3 py-2 shadow-sm">
-        <div className="flex h-8 w-38 max-w-[min(100%,11rem)] shrink-0 items-center gap-1.5 rounded-full border border-border bg-background px-2.5 py-0.5 sm:w-44">
-          <SearchIcon className="size-3.5 shrink-0 text-muted" />
+        <div className="flex min-h-10 w-38 max-w-[min(100%,11rem)] shrink-0 items-center gap-1.5 rounded-full border border-border bg-background px-2.5 py-0.5 sm:w-44">
+          <Search className="h-4 w-4 shrink-0 text-muted" aria-hidden />
           <input
             type="search"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="Buscar"
+            aria-label="Buscar"
             className="min-w-0 w-full bg-transparent text-xs text-foreground placeholder:text-muted outline-none"
             autoComplete="off"
           />
@@ -185,7 +167,7 @@ export function TicketsFiltersStrip({
                 {clientLabel}
               </span>
               <span className="text-primary" aria-hidden>
-                {open === "client" ? "▲" : "▼"}
+                {open === "client" ? <ChevronUp className="h-4 w-4" aria-hidden /> : <ChevronDown className="h-4 w-4" aria-hidden />}
               </span>
             </button>
             {open === "client" ? (
@@ -199,6 +181,7 @@ export function TicketsFiltersStrip({
                     value={clientSearch}
                     onChange={(e) => setClientSearch(e.target.value)}
                     placeholder="Pesquisar"
+                      aria-label="Pesquisar na lista"
                     className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground placeholder:text-muted outline-none focus:border-primary focus:ring-1 focus:ring-primary"
                     autoFocus
                   />
@@ -207,6 +190,7 @@ export function TicketsFiltersStrip({
                   <button
                     type="button"
                     role="option"
+                    aria-selected={!filterClientId}
                     className={itemClass(!filterClientId)}
                     onClick={() => selectClient(null)}
                   >
@@ -217,6 +201,7 @@ export function TicketsFiltersStrip({
                       key={c.id}
                       type="button"
                       role="option"
+                      aria-selected={filterClientId === c.id}
                       className={itemClass(filterClientId === c.id)}
                       onClick={() => selectClient(c.id)}
                     >
@@ -249,7 +234,7 @@ export function TicketsFiltersStrip({
                 {analystLabel}
               </span>
               <span className="text-primary" aria-hidden>
-                {open === "analyst" ? "▲" : "▼"}
+                {open === "analyst" ? <ChevronUp className="h-4 w-4" aria-hidden /> : <ChevronDown className="h-4 w-4" aria-hidden />}
               </span>
             </button>
             {open === "analyst" ? (
@@ -263,6 +248,7 @@ export function TicketsFiltersStrip({
                     value={analystSearch}
                     onChange={(e) => setAnalystSearch(e.target.value)}
                     placeholder="Pesquisar"
+                      aria-label="Pesquisar na lista"
                     className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground placeholder:text-muted outline-none focus:border-primary focus:ring-1 focus:ring-primary"
                     autoFocus
                   />
@@ -271,6 +257,7 @@ export function TicketsFiltersStrip({
                   <button
                     type="button"
                     role="option"
+                    aria-selected={!filterAssignee}
                     className={itemClass(!filterAssignee)}
                     onClick={() => selectAssignee(null)}
                   >
@@ -279,6 +266,9 @@ export function TicketsFiltersStrip({
                   <button
                     type="button"
                     role="option"
+                    aria-selected={
+                      filterAssignee === TICKET_FILTER_ASSIGNEE_NONE
+                    }
                     className={itemClass(
                       filterAssignee === TICKET_FILTER_ASSIGNEE_NONE,
                     )}
@@ -286,13 +276,14 @@ export function TicketsFiltersStrip({
                       selectAssignee(TICKET_FILTER_ASSIGNEE_NONE)
                     }
                   >
-                    Sem responsavel
+                    Sem responsável
                   </button>
                   {filteredAnalysts.map((a) => (
                     <button
                       key={a.id}
                       type="button"
                       role="option"
+                      aria-selected={filterAssignee === a.id}
                       className={itemClass(filterAssignee === a.id)}
                       onClick={() => selectAssignee(a.id)}
                     >
@@ -323,7 +314,7 @@ export function TicketsFiltersStrip({
                 {statusLabelShort}
               </span>
               <span className="text-primary" aria-hidden>
-                {open === "status" ? "▲" : "▼"}
+                {open === "status" ? <ChevronUp className="h-4 w-4" aria-hidden /> : <ChevronDown className="h-4 w-4" aria-hidden />}
               </span>
             </button>
             {open === "status" ? (
@@ -335,6 +326,7 @@ export function TicketsFiltersStrip({
                   <button
                     type="button"
                     role="option"
+                    aria-selected={!filterStatus}
                     className={itemClass(!filterStatus)}
                     onClick={() => selectStatus(null)}
                   >
@@ -345,6 +337,7 @@ export function TicketsFiltersStrip({
                       key={key}
                       type="button"
                       role="option"
+                      aria-selected={filterStatus === key}
                       className={itemClass(filterStatus === key)}
                       onClick={() => selectStatus(key)}
                     >

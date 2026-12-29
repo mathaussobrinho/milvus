@@ -21,14 +21,14 @@ export type TicketsAnalytics = {
   byDay: { date: string; count: number }[];
 };
 
-/** Paleta suave (baixa saturacao) — leitura confortavel no tema claro */
+/** Paleta de gráficos da identidade: teal, grafite e tons de apoio. */
 const COLORS = [
-  "#6b8fb8",
-  "#9b7aad",
-  "#6fa88a",
-  "#c49a6c",
-  "#7a7ab8",
-  "#8a929e",
+  "#0f766e",
+  "#14b8a6",
+  "#5eead4",
+  "#0369a1",
+  "#b45309",
+  "#52615d",
 ];
 
 function labelStatus(k: string) {
@@ -39,12 +39,12 @@ function labelPriority(k: string) {
   return priorityLabel[k] ?? k;
 }
 
-const tooltipLight = {
-  backgroundColor: "#ffffff",
-  border: "1px solid #cdd5e4",
+const tooltipStyle = {
+  backgroundColor: "var(--surface)",
+  border: "1px solid var(--border)",
   borderRadius: 8,
   fontSize: 12,
-  color: "#1e2430",
+  color: "var(--foreground)",
 };
 
 function DonutCard({
@@ -88,14 +88,14 @@ function DonutCard({
                     <Cell
                       key={i}
                       fill={COLORS[i % COLORS.length]}
-                      stroke="rgba(238,241,248,1)"
+                      stroke="var(--surface)"
                       strokeWidth={1}
                     />
                   ))}
                 </Pie>
                 <Tooltip
-                  contentStyle={tooltipLight}
-                  labelStyle={{ color: "#1e2430" }}
+                  contentStyle={tooltipStyle}
+                  labelStyle={{ color: "var(--foreground)" }}
                 />
               </PieChart>
             </ResponsiveContainer>
@@ -128,60 +128,52 @@ export function DashboardReport({ data }: { data: TicketsAnalytics }) {
     <section className="space-y-4">
       <div>
         <h2 className="text-lg font-semibold text-foreground">
-          Relatorio em tempo real
+          Visão dos chamados
         </h2>
         <p className="mt-1 text-sm text-muted">
-          Snapshot dos tickets no momento do carregamento (atualize a pagina para
-          atualizar).
+          Distribuição dos chamados agora. Atualize a página para ver os
+          números mais recentes.
         </p>
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
         <DonutCard
-          title="Total de tickets por status"
+          title="Total de chamados por status"
           data={data.byStatus}
           nameFn={labelStatus}
         />
         <DonutCard
-          title="Tickets por prioridade"
+          title="Chamados por prioridade"
           data={data.byPriority}
           nameFn={labelPriority}
         />
         <DonutCard
-          title="Tickets por cliente"
+          title="Chamados por cliente"
           data={data.byClient}
           nameFn={(k) => k}
         />
-        <div className="flex min-h-[260px] flex-col rounded-xl border border-border bg-background/60 p-4">
-          <h3 className="text-sm font-semibold text-foreground">
-            Origem dos tickets
-          </h3>
-          <p className="mt-3 flex flex-1 items-center text-sm text-muted">
-            Em breve: e-mail, portal e integracoes quando o modelo existir.
-          </p>
-        </div>
       </div>
 
       <div className="rounded-xl border border-border bg-background/60 p-4">
-        <h3 className="text-sm font-semibold text-foreground">Tickets por dia</h3>
+        <h3 className="text-sm font-semibold text-foreground">Chamados por dia</h3>
         <div className="mt-4 h-[240px] w-full">
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={data.byDay} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="rgba(30,36,48,0.08)" />
+              <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
               <XAxis
                 dataKey="date"
-                tick={{ fill: "rgba(92,100,115,0.95)", fontSize: 10 }}
+                tick={{ fill: "var(--muted)", fontSize: 11 }}
                 tickLine={false}
               />
               <YAxis
-                tick={{ fill: "rgba(92,100,115,0.95)", fontSize: 10 }}
+                tick={{ fill: "var(--muted)", fontSize: 11 }}
                 tickLine={false}
                 allowDecimals={false}
               />
-              <Tooltip contentStyle={tooltipLight} labelStyle={{ color: "#1e2430" }} />
+              <Tooltip contentStyle={tooltipStyle} labelStyle={{ color: "var(--foreground)" }} />
               <Bar
                 dataKey="count"
-                fill="#0048ff"
+                fill="#0f766e"
                 fillOpacity={0.75}
                 radius={[4, 4, 0, 0]}
                 name="Criados"

@@ -1,3 +1,4 @@
+import { VisoHelpLogo } from "@/components/brand/Logo";
 import { ThemeToggle } from "@/components/theme/ThemeToggle";
 
 export default function AuthLayout({
@@ -10,9 +11,9 @@ export default function AuthLayout({
       <div className="absolute right-4 top-4 z-10">
         <ThemeToggle />
       </div>
-      <p className="mb-8 text-xs font-semibold uppercase tracking-[0.2em] text-primary">
-        VisoHelp
-      </p>
+      <div className="mb-8">
+        <VisoHelpLogo />
+      </div>
       <div className="w-full max-w-md">{children}</div>
     </div>
   );

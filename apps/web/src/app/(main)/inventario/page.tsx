@@ -1,7 +1,10 @@
+import Link from "next/link";
 import { Suspense } from "react";
 import { AppHeader } from "@/components/shell/AppHeader";
 import { InventarioWorkspace } from "@/components/inventario/InventarioWorkspace";
-import { fetchJson, getApiBase } from "@/lib/api";
+import { RefreshCw } from "lucide-react";
+import { ErrorState } from "@/components/ui/States";
+import { fetchJson } from "@/lib/api";
 
 export default async function InventarioPage() {
   const [rows, clientsRaw] = await Promise.all([
@@ -30,7 +33,6 @@ export default async function InventarioPage() {
     >("/api/v1/devices"),
     fetchJson<{ id: string; name: string }[]>("/api/v1/clients"),
   ]);
-  const apiBase = getApiBase();
 
   const initialClients = (clientsRaw ?? []).map((c) => ({
     id: c.id,
@@ -40,20 +42,28 @@ export default async function InventarioPage() {
   return (
     <>
       <AppHeader
-        title="Inventario"
-        subtitle="Dispositivos reportados pelo agente ou cadastro manual futuro."
+        title="Inventário"
+        subtitle="Dispositivos reportados pelo agente Windows."
       />
       {!rows ? (
-        <div className="flex-1 p-6">
-          <p className="text-sm text-danger">
-            Nao foi possivel carregar dispositivos. API em{" "}
-            <code className="rounded bg-surface px-1">{apiBase}</code>
-          </p>
+        <div className="flex-1 p-4 sm:p-6">
+<ErrorState
+          title="Não foi possível carregar os dispositivos."
+          action={
+            <Link
+              href="/inventario"
+              className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-on-primary hover:bg-primary-hover"
+            >
+              <RefreshCw className="h-4 w-4" aria-hidden />
+              Tentar de novo
+            </Link>
+          }
+        />
         </div>
       ) : (
         <Suspense
           fallback={
-            <div className="flex-1 p-6 text-sm text-muted">Carregando inventario...</div>
+            <div className="flex-1 p-4 sm:p-6 text-sm text-muted">Carregando inventário…</div>
           }
         >
           <InventarioWorkspace initialDevices={rows} initialClients={initialClients} />

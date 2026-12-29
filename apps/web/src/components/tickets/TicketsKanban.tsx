@@ -55,10 +55,12 @@ function KanbanColumn({
 
   const headerAccent =
     columnId === "done"
-      ? "border-l-primary"
+      ? "border-l-success"
       : columnId === "in_progress"
-        ? "border-l-blue-500"
-        : "border-l-danger";
+        ? "border-l-primary"
+        : columnId === "waiting"
+          ? "border-l-warning"
+          : "border-l-info";
 
   return (
     <div
@@ -71,7 +73,7 @@ function KanbanColumn({
         className={`mb-3 border-l-4 ${headerAccent} bg-background/90 px-2 py-2 pl-3`}
       >
         <h3 className="text-sm font-semibold text-foreground">{title}</h3>
-        <p className="text-[11px] text-muted">{tickets.length} tickets</p>
+        <p className="text-xs text-muted">{tickets.length} tickets</p>
       </div>
       <div className="flex flex-1 flex-col gap-2">
         {tickets.map((t) => (
@@ -105,7 +107,7 @@ function DraggableTicket({
       ticket={ticket}
       onOpen={onOpen}
       dragProps={{
-        ref: setNodeRef,
+        nodeRef: setNodeRef,
         style: style ?? {},
         listeners,
         attributes,
@@ -156,7 +158,7 @@ export function TicketsKanban({
 
     if (isTerminalStatus(ticket.status) && targetCol !== "done") {
       showToast({
-        title: "Chamado encerrado nao pode ser reaberto.",
+        title: "Chamado encerrado não pode ser reaberto.",
         variant: "error",
       });
       return;
@@ -182,7 +184,7 @@ export function TicketsKanban({
       if (!res.ok) {
         const j = (await res.json().catch(() => null)) as { error?: string } | null;
         showToast({
-          title: j?.error ?? "Nao foi possivel alterar o status.",
+          title: j?.error ?? "Não foi possível alterar o status.",
           variant: "error",
         });
         onTicketsChange(prev);
@@ -191,7 +193,7 @@ export function TicketsKanban({
       router.refresh();
     } catch {
       onTicketsChange(prev);
-      showToast({ title: "Falha de rede.", variant: "error" });
+      showToast({ title: "Não foi possível conectar. Confira sua conexão e tente de novo.", variant: "error" });
     }
   }
 

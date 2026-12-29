@@ -1,14 +1,17 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { clearVisoHelpPortalAgentBrowserData } from "@/lib/visohelp-portal-storage";
 
 export function LimparDadosPortalClient() {
-  const [done, setDone] = useState(false);
+  const done = useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false,
+  );
 
   useEffect(() => {
     clearVisoHelpPortalAgentBrowserData();
-    setDone(true);
   }, []);
 
   return (
@@ -17,15 +20,15 @@ export function LimparDadosPortalClient() {
         Dados locais do portal removidos
       </h1>
       <p className="mt-3 text-sm text-muted">
-        Os dados do <strong>VisoHelp Abrir chamado</strong> (perfil, codigo do
+        Os dados do <strong>VisoHelp Abrir chamado</strong> (perfil, código do
         agente neste navegador, e-mail de acompanhamento) foram apagados deste
-        site. Na proxima vez que abrir o chamado, sera preciso preencher nome,
+        site. Na próxima vez que abrir o chamado, será preciso preencher nome,
         cargo, setor, e-mail e telefone de novo.
       </p>
       <p className="mt-4 text-xs text-muted">
         {done
           ? "Pode fechar esta janela."
-          : "A limpar dados do navegador neste site..."}
+          : "Limpando os dados do navegador neste site…"}
       </p>
     </div>
   );

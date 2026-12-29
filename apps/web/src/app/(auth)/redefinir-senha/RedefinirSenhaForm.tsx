@@ -36,7 +36,7 @@ export function RedefinirSenhaForm() {
       });
       if (!res.ok) {
         const j = (await res.json().catch(() => null)) as { error?: string } | null;
-        const message = j?.error ?? "Nao foi possivel redefinir. Verifique e-mail e token.";
+        const message = j?.error ?? "Não foi possível redefinir. Verifique e-mail e token.";
         setError(message);
         showToast({ title: "Erro ao salvar nova senha", description: message, variant: "error" });
         return;
@@ -48,10 +48,10 @@ export function RedefinirSenhaForm() {
       });
       router.push("/login");
     } catch {
-      setError("Falha de rede.");
+      setError("Não foi possível conectar. Confira sua conexão e tente de novo.");
       showToast({
         title: "Erro ao salvar nova senha",
-        description: "Falha de rede.",
+        description: "Não foi possível conectar. Confira sua conexão e tente de novo.",
         variant: "error",
       });
     } finally {
@@ -63,7 +63,7 @@ export function RedefinirSenhaForm() {
     <div className="rounded-2xl border border-border bg-surface p-8 shadow-xl">
       <h1 className="text-xl font-semibold text-foreground">Redefinir senha</h1>
       <p className="mt-1 text-sm text-muted">
-        Use o token recebido apos &quot;Esqueci a senha&quot; (valido por 1 hora).
+        Use o token recebido após &quot;Esqueci a senha&quot; (válido por 1 hora).
       </p>
 
       <form className="mt-6 space-y-4" onSubmit={onSubmit}>
@@ -115,9 +115,9 @@ export function RedefinirSenhaForm() {
         <button
           type="submit"
           disabled={busy}
-          className="w-full rounded-lg bg-primary py-2.5 text-sm font-semibold text-white transition hover:bg-primary/90 disabled:opacity-50"
+          className="w-full rounded-lg bg-primary py-2.5 text-sm font-semibold text-on-primary transition hover:bg-primary/90 disabled:opacity-50"
         >
-          {busy ? "Salvando..." : "Salvar nova senha"}
+          {busy ? "Salvando…" : "Salvar nova senha"}
         </button>
       </form>
 

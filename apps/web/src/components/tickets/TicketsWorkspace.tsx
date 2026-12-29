@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useTicketsUi } from "@/components/tickets/TicketsUiContext";
 import { TicketDetailModal } from "./TicketDetailModal";
@@ -12,6 +12,9 @@ import {
   TICKET_FILTER_ASSIGNEE_NONE,
   TicketsFiltersStrip,
 } from "./TicketsFiltersStrip";
+import { Plus, RefreshCw, SearchX } from "lucide-react";
+import { EmptyState, ErrorState } from "@/components/ui/States";
+import { Pagination, paginate } from "@/components/ui/Pagination";
 import {
   VIEW_STORAGE_KEY,
   type TicketRow,
@@ -22,7 +25,6 @@ type Props = {
   initialTickets: TicketRow[] | null;
   initialClients: { id: string; name: string }[];
   initialAnalysts: { id: string; name: string }[];
-  apiBase: string;
 };
 
 function readStoredView(): TicketsViewMode {
@@ -43,67 +45,72 @@ export function TicketsWorkspace({
   initialTickets,
   initialClients,
   initialAnalysts,
-  apiBase,
 }: Props) {
   const { openNewTicket } = useTicketsUi();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const [view, setView] = useState<TicketsViewMode>("list");
-  const [tickets, setTickets] = useState<TicketRow[]>(initialTickets ?? []);
-  const [detailTicketId, setDetailTicketId] = useState<string | null>(null);
+  const storedView = useSyncExternalStore(
+    () => () => {},
+    readStoredView,
+    () => "list" as TicketsViewMode,
+  );
+  const [viewOverride, setViewOverride] = useState<TicketsViewMode | null>(null);
+  const view = viewOverride ?? storedView;
+  const setView = setViewOverride;
 
-  useEffect(() => {
-    setView(readStoredView());
-  }, []);
+  // Atualizações otimistas do kanban por cima da lista do servidor.
+  const [overrides, setOverrides] = useState<Record<string, TicketRow>>({});
+  const [prevInitial, setPrevInitial] = useState(initialTickets);
+  if (prevInitial !== initialTickets) {
+    setPrevInitial(initialTickets);
+    setOverrides({});
+  }
+  const tickets = (initialTickets ?? []).map((t) => overrides[t.id] ?? t);
 
-  useEffect(() => {
-    if (initialTickets) setTickets(initialTickets);
-  }, [initialTickets]);
+  const [detailOverride, setDetailOverride] = useState<{
+    id: string | null;
+  } | null>(null);
+  const paramTicketId = searchParams.get("ticket");
+  const detailTicketId =
+    detailOverride !== null
+      ? detailOverride.id
+      : paramTicketId && uuidRe.test(paramTicketId)
+        ? paramTicketId
+        : null;
+  const [page, setPage] = useState(1);
+  const pageSize = 20;
 
-  useEffect(() => {
-    const tid = searchParams.get("ticket");
-    if (tid && uuidRe.test(tid)) setDetailTicketId(tid);
-  }, [searchParams]);
+  const clientParam = searchParams.get("client");
+  const filterClientId =
+    clientParam && uuidRe.test(clientParam) ? clientParam : null;
 
-  const filterClientId = useMemo(() => {
-    const c = searchParams.get("client");
-    if (c && uuidRe.test(c)) return c;
-    return null;
-  }, [searchParams]);
+  const assigneeParam = searchParams.get("assignee");
+  const filterAssignee =
+    assigneeParam === "none"
+      ? TICKET_FILTER_ASSIGNEE_NONE
+      : assigneeParam && uuidRe.test(assigneeParam)
+        ? assigneeParam
+        : null;
 
-  const filterAssignee = useMemo(() => {
-    const a = searchParams.get("assignee");
-    if (a === "none") return TICKET_FILTER_ASSIGNEE_NONE;
-    if (a && uuidRe.test(a)) return a;
-    return null;
-  }, [searchParams]);
-
-  const filterStatus = useMemo(() => {
-    const s = searchParams.get("status");
-    if (!s) return null;
-    const allowed = [
-      "open",
-      "in_progress",
-      "waiting",
-      "resolved",
-      "closed",
-    ] as const;
-    if ((allowed as readonly string[]).includes(s)) return s;
-    return null;
-  }, [searchParams]);
+  const statusParam = searchParams.get("status");
+  const filterStatus = (
+    ["open", "in_progress", "waiting", "resolved", "closed"] as const
+  ).includes(statusParam as never)
+    ? statusParam
+    : null;
 
   const filterSearchRaw = searchParams.get("q") ?? "";
   const filterSearch = filterSearchRaw.trim().toLowerCase();
 
-  const mergeVisibleTicketUpdates = useCallback((partial: TicketRow[]) => {
-    setTickets((prev) => {
-      const map = new Map(partial.map((t) => [t.id, t]));
-      return prev.map((t) => map.get(t.id) ?? t);
+  function mergeVisibleTicketUpdates(partial: TicketRow[]) {
+    setOverrides((prev) => {
+      const next = { ...prev };
+      for (const t of partial) next[t.id] = t;
+      return next;
     });
-  }, []);
+  }
 
-  const filteredTickets = useMemo(() => {
-    return tickets.filter((t) => {
+  const filteredTickets = tickets.filter((t) => {
       if (filterClientId && t.clientId !== filterClientId) return false;
       if (filterAssignee === TICKET_FILTER_ASSIGNEE_NONE) {
         if (t.assigneeAnalystId) return false;
@@ -129,13 +136,11 @@ export function TicketsWorkspace({
       }
       return true;
     });
-  }, [
-    tickets,
-    filterClientId,
-    filterAssignee,
-    filterStatus,
-    filterSearch,
-  ]);
+
+  const effectivePage = Math.min(
+    page,
+    Math.max(1, Math.ceil(filteredTickets.length / pageSize)),
+  );
 
   const hasActiveFilters = Boolean(
     filterClientId ||
@@ -198,14 +203,14 @@ export function TicketsWorkspace({
   }
 
   function closeDetail() {
-    setDetailTicketId(null);
+    setDetailOverride({ id: null });
     const q = new URLSearchParams(searchParams.toString());
     q.delete("ticket");
     navigateWithTicketQuery(q);
   }
 
   function openDetail(id: string) {
-    setDetailTicketId(id);
+    setDetailOverride({ id });
     const q = new URLSearchParams(searchParams.toString());
     q.set("ticket", id);
     navigateWithTicketQuery(q);
@@ -213,42 +218,55 @@ export function TicketsWorkspace({
 
   if (!initialTickets) {
     return (
-      <div className="flex-1 p-6">
-        <p className="text-sm text-danger">
-          Nao foi possivel carregar tickets. API em{" "}
-          <code className="rounded bg-surface px-1">{apiBase}</code>
-        </p>
+      <div className="flex-1 p-4 sm:p-6">
+        <ErrorState
+          title="Não foi possível carregar os chamados."
+          action={
+            <button
+              type="button"
+              onClick={() => router.refresh()}
+              className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-on-primary hover:bg-primary-hover"
+            >
+              <RefreshCw className="h-4 w-4" aria-hidden />
+              Tentar de novo
+            </button>
+          }
+        />
       </div>
     );
   }
 
   if (tickets.length === 0) {
     return (
-      <div className="flex-1 p-6">
+      <div className="flex-1 p-4 sm:p-6">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <ViewToggle value={view} onChange={persistView} />
         </div>
-        <p className="text-sm text-muted">
-          Nenhum ticket ainda.{" "}
-          <button
-            type="button"
-            onClick={openNewTicket}
-            className="text-primary hover:underline"
-          >
-            Abrir o primeiro
-          </button>
-        </p>
+        <EmptyState
+          title="Nenhum chamado ainda"
+          description="Quando um cliente pedir ajuda pelo portal, o chamado aparece aqui. Você também pode abrir o primeiro agora."
+          action={
+            <button
+              type="button"
+              onClick={openNewTicket}
+              className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-on-primary hover:bg-primary-hover"
+            >
+              <Plus className="h-4 w-4" aria-hidden />
+              Abrir o primeiro chamado
+            </button>
+          }
+        />
       </div>
     );
   }
 
   const countLabel =
     filteredTickets.length === tickets.length
-      ? `${tickets.length} ticket(s)`
-      : `${filteredTickets.length} de ${tickets.length} ticket(s)`;
+      ? `${tickets.length} chamado(s)`
+      : `${filteredTickets.length} de ${tickets.length} chamado(s)`;
 
   return (
-    <div className="flex-1 p-6">
+    <div className="flex-1 p-4 sm:p-6">
       <TicketsFiltersStrip
         clients={initialClients}
         analysts={initialAnalysts}
@@ -267,30 +285,43 @@ export function TicketsWorkspace({
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <ViewToggle value={view} onChange={persistView} />
         <p className="text-xs text-muted">
-          {countLabel} · preferencia salva neste navegador
+          {countLabel}
         </p>
       </div>
 
       {filteredTickets.length === 0 ? (
-        <p className="text-sm text-muted">
-          Nenhum ticket corresponde aos filtros selecionados.{" "}
-          {hasActiveFilters ? (
-            <button
-              type="button"
-              onClick={clearAllFilters}
-              className="text-primary hover:underline"
-            >
-              Limpar
-            </button>
-          ) : null}
-        </p>
+        <EmptyState
+          title="Nenhum chamado com esses filtros"
+          description="Ajuste a busca ou limpe os filtros para ver a fila completa."
+          action={
+            hasActiveFilters ? (
+              <button
+                type="button"
+                onClick={clearAllFilters}
+                className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-border bg-surface px-4 py-2 text-sm font-semibold text-foreground hover:bg-background"
+              >
+                <SearchX className="h-4 w-4" aria-hidden />
+                Limpar filtros
+              </button>
+            ) : undefined
+          }
+        />
       ) : null}
 
       {filteredTickets.length > 0 && view === "list" ? (
-        <TicketsList
-          tickets={filteredTickets}
-          onTicketOpen={(t) => openDetail(t.id)}
-        />
+        <>
+          <TicketsList
+            tickets={paginate(filteredTickets, effectivePage, pageSize)}
+            onTicketOpen={(t) => openDetail(t.id)}
+          />
+          <Pagination
+            page={effectivePage}
+            pageSize={pageSize}
+            total={filteredTickets.length}
+            onPageChange={setPage}
+            itemLabel="chamados"
+          />
+        </>
       ) : null}
       {filteredTickets.length > 0 && view === "kanban" ? (
         <TicketsKanban
@@ -300,10 +331,19 @@ export function TicketsWorkspace({
         />
       ) : null}
       {filteredTickets.length > 0 && view === "grid" ? (
-        <TicketsGrid
-          tickets={filteredTickets}
-          onTicketOpen={(t) => openDetail(t.id)}
-        />
+        <>
+          <TicketsGrid
+            tickets={paginate(filteredTickets, effectivePage, pageSize)}
+            onTicketOpen={(t) => openDetail(t.id)}
+          />
+          <Pagination
+            page={effectivePage}
+            pageSize={pageSize}
+            total={filteredTickets.length}
+            onPageChange={setPage}
+            itemLabel="chamados"
+          />
+        </>
       ) : null}
 
       <TicketDetailModal ticketId={detailTicketId} onClose={closeDetail} />

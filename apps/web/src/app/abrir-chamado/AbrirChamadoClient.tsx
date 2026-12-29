@@ -421,7 +421,7 @@ export function AbrirChamadoClient() {
         const err =
           typeof json === "object" && json && "error" in json
             ? String((json as { error: string }).error)
-            : "Nao foi possivel carregar os chamados.";
+            : "Não foi possível carregar os chamados.";
         showToast({ title: err, variant: "error" });
         return;
       }
@@ -432,7 +432,7 @@ export function AbrirChamadoClient() {
         /* ignore */
       }
     } catch {
-      showToast({ title: "Falha de rede. Tente novamente.", variant: "error" });
+      showToast({ title: "Não foi possível conectar. Confira sua conexão e tente de novo.", variant: "error" });
     } finally {
       setMyTicketsLoading(false);
     }
@@ -456,7 +456,7 @@ export function AbrirChamadoClient() {
           { method: "GET", cache: "no-store" }
         );
         if (res.status === 404) {
-          showToast({ title: "Chamado nao encontrado.", variant: "error" });
+          showToast({ title: "Chamado não encontrado.", variant: "error" });
           setSelectedTicketId(null);
           return;
         }
@@ -465,13 +465,13 @@ export function AbrirChamadoClient() {
           const err =
             typeof json === "object" && json && "error" in json
               ? String((json as { error: string }).error)
-              : "Nao foi possivel carregar o chamado.";
+              : "Não foi possível carregar o chamado.";
           showToast({ title: err, variant: "error" });
           return;
         }
         setDetail(json as PublicTicketDetail);
       } catch {
-        showToast({ title: "Falha de rede. Tente novamente.", variant: "error" });
+        showToast({ title: "Não foi possível conectar. Confira sua conexão e tente de novo.", variant: "error" });
       } finally {
         setDetailLoading(false);
       }
@@ -557,7 +557,7 @@ export function AbrirChamadoClient() {
         const err =
           typeof json === "object" && json && "error" in json
             ? String((json as { error: string }).error)
-            : "Nao foi possivel enviar a resposta.";
+            : "Não foi possível enviar a resposta.";
         showToast({ title: err, variant: "error" });
         return;
       }
@@ -566,7 +566,7 @@ export function AbrirChamadoClient() {
       await fetchDetail(selectedTicketId);
       void refreshMyTicketsSilent();
     } catch {
-      showToast({ title: "Falha de rede. Tente novamente.", variant: "error" });
+      showToast({ title: "Não foi possível conectar. Confira sua conexão e tente de novo.", variant: "error" });
     } finally {
       setReplySending(false);
     }
@@ -598,7 +598,7 @@ export function AbrirChamadoClient() {
     e.preventDefault();
     const code = publicCode.trim().toUpperCase();
     if (!code || !title.trim()) {
-      showToast({ title: "Preencha o titulo.", variant: "error" });
+      showToast({ title: "Preencha o título.", variant: "error" });
       return;
     }
     const useCompact = compactMode;
@@ -620,7 +620,7 @@ export function AbrirChamadoClient() {
         return;
       }
       if (!prof.email.includes("@")) {
-        showToast({ title: "E-mail invalido.", variant: "error" });
+        showToast({ title: "E-mail inválido.", variant: "error" });
         return;
       }
     }
@@ -656,7 +656,7 @@ export function AbrirChamadoClient() {
         const err =
           typeof json === "object" && json && "error" in json
             ? String((json as { error: string }).error)
-            : "Nao foi possivel abrir o chamado.";
+            : "Não foi possível abrir o chamado.";
         showToast({ title: err, variant: "error" });
         return;
       }
@@ -666,7 +666,7 @@ export function AbrirChamadoClient() {
       persistProfile(code, prof);
       setTab("meus");
     } catch {
-      showToast({ title: "Falha de rede. Tente novamente.", variant: "error" });
+      showToast({ title: "Não foi possível conectar. Confira sua conexão e tente de novo.", variant: "error" });
     } finally {
       setSubmitting(false);
     }
@@ -679,13 +679,10 @@ export function AbrirChamadoClient() {
           Abrir chamado
         </h1>
         <p className="mb-4 text-sm text-muted">
-          Para identificar o cliente, abra esta pagina pelo atalho{" "}
-          <strong>VisoHelp Abrir chamado</strong> no ambiente de trabalho (instalado
-          com o agente) ou use um link que contenha o codigo na URL, por exemplo:{" "}
-          <code className="rounded bg-surface px-1 text-xs">
-            ?key=XXXXX
-          </code>
-          .
+          Para identificar o cliente, abra esta página pelo atalho{" "}
+          <strong>VisoHelp Abrir chamado</strong> na área de trabalho (instalado
+          com o agente) ou use o link que a equipe de suporte enviou para a sua empresa.{" "}
+
         </p>
       </div>
     );
@@ -697,22 +694,23 @@ export function AbrirChamadoClient() {
         Abrir chamado
       </h1>
       <p className="mb-4 text-sm text-muted">
-        Cliente identificado pelo ambiente.{" "}
+        {" "}
         {compactMode
           ? agentKey
-            ? "Seus dados estao registrados; basta titulo e mensagem para novos chamados."
-            : "Seus dados estao neste navegador; basta titulo e mensagem para novos chamados."
-          : "Preencha seus dados e o problema. Nao e necessario login."}
+            ? "Seus dados estão registrados; basta título e mensagem para novos chamados."
+            : "Seus dados estão neste navegador; basta título e mensagem para novos chamados."
+          : "Preencha seus dados e conte o problema. Não é necessário login."}
       </p>
 
       <div className="mb-6 flex gap-2 rounded-lg border border-border bg-surface p-1">
         <button
           type="button"
           onClick={() => setTab("novo")}
-          className={`flex-1 rounded-md px-3 py-2 text-sm font-medium transition ${
+          aria-pressed={tab === "novo"}
+          className={`min-h-10 flex-1 rounded-md px-3 py-2 text-sm font-medium transition ${
             tab === "novo"
-              ? "bg-primary text-white shadow-sm"
-              : "text-muted hover:bg-surface-hover"
+              ? "bg-primary text-on-primary shadow-sm"
+              : "text-muted hover:bg-background"
           }`}
         >
           Novo chamado
@@ -720,10 +718,11 @@ export function AbrirChamadoClient() {
         <button
           type="button"
           onClick={() => setTab("meus")}
-          className={`flex-1 rounded-md px-3 py-2 text-sm font-medium transition ${
+          aria-pressed={tab === "meus"}
+          className={`min-h-10 flex-1 rounded-md px-3 py-2 text-sm font-medium transition ${
             tab === "meus"
-              ? "bg-primary text-white shadow-sm"
-              : "text-muted hover:bg-surface-hover"
+              ? "bg-primary text-on-primary shadow-sm"
+              : "text-muted hover:bg-background"
           }`}
         >
           Meus chamados
@@ -733,11 +732,11 @@ export function AbrirChamadoClient() {
       {tab === "novo" && (
         <form onSubmit={onSubmit} className="space-y-4">
           {loadingClient && (
-            <p className="text-xs text-muted">Verificando cliente...</p>
+            <p className="text-xs text-muted">Verificando cliente…</p>
           )}
           {!loadingClient && publicCode.trim().length >= 3 && !clientInfo && (
             <p className="text-sm text-danger">
-              Codigo do cliente invalido ou API indisponivel.
+              Não reconhecemos o código da empresa. Confira o link ou fale com o suporte.
             </p>
           )}
           {clientInfo && (
@@ -749,11 +748,12 @@ export function AbrirChamadoClient() {
           {!compactMode && (
             <>
               <div>
-                <label className="mb-1 block text-xs font-medium uppercase text-muted">
+                <label className="mb-1 block text-xs font-medium uppercase text-muted" htmlFor="portal-nome">
                   Nome completo
                 </label>
                 <input
-                  className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground outline-none ring-primary focus:ring-2"
+                  className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground outline-none ring-primary focus:ring-2"
+                  id="portal-nome"
                   value={requesterName}
                   onChange={(e) => setRequesterName(e.target.value)}
                   required
@@ -762,12 +762,13 @@ export function AbrirChamadoClient() {
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium uppercase text-muted">
+                <label className="mb-1 block text-xs font-medium uppercase text-muted" htmlFor="portal-email">
                   E-mail
                 </label>
                 <input
                   type="email"
-                  className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground outline-none ring-primary focus:ring-2"
+                  className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground outline-none ring-primary focus:ring-2"
+                  id="portal-email"
                   value={requesterEmail}
                   onChange={(e) => setRequesterEmail(e.target.value)}
                   required
@@ -776,12 +777,13 @@ export function AbrirChamadoClient() {
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium uppercase text-muted">
+                <label className="mb-1 block text-xs font-medium uppercase text-muted" htmlFor="portal-telefone">
                   Telefone
                 </label>
                 <input
                   type="tel"
-                  className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground outline-none ring-primary focus:ring-2"
+                  className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground outline-none ring-primary focus:ring-2"
+                  id="portal-telefone"
                   value={requesterPhone}
                   onChange={(e) => setRequesterPhone(e.target.value)}
                   maxLength={50}
@@ -789,22 +791,24 @@ export function AbrirChamadoClient() {
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium uppercase text-muted">
+                <label className="mb-1 block text-xs font-medium uppercase text-muted" htmlFor="portal-setor">
                   Setor
                 </label>
                 <input
-                  className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground outline-none ring-primary focus:ring-2"
+                  className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground outline-none ring-primary focus:ring-2"
+                  id="portal-setor"
                   value={requesterDepartment}
                   onChange={(e) => setRequesterDepartment(e.target.value)}
                   maxLength={120}
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium uppercase text-muted">
+                <label className="mb-1 block text-xs font-medium uppercase text-muted" htmlFor="portal-cargo">
                   Cargo
                 </label>
                 <input
-                  className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground outline-none ring-primary focus:ring-2"
+                  className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground outline-none ring-primary focus:ring-2"
+                  id="portal-cargo"
                   value={requesterRole}
                   onChange={(e) => setRequesterRole(e.target.value)}
                   maxLength={120}
@@ -814,12 +818,13 @@ export function AbrirChamadoClient() {
             </>
           )}
           <div>
-            <label className="mb-1 block text-xs font-medium uppercase text-muted">
-              Titulo
+            <label className="mb-1 block text-xs font-medium uppercase text-muted" htmlFor="portal-titulo">
+              Título
             </label>
             <input
-              className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground outline-none ring-primary focus:ring-2"
-              value={title}
+              className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground outline-none ring-primary focus:ring-2"
+              id="portal-titulo"
+                  value={title}
               onChange={(e) => setTitle(e.target.value)}
               required
               maxLength={200}
@@ -827,24 +832,25 @@ export function AbrirChamadoClient() {
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium uppercase text-muted">
+            <label className="mb-1 block text-xs font-medium uppercase text-muted" htmlFor="portal-mensagem">
               Mensagem
             </label>
             <textarea
               className="min-h-[120px] w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground outline-none ring-primary focus:ring-2"
-              value={message}
+              id="portal-mensagem"
+                  value={message}
               onChange={(e) => setMessage(e.target.value)}
               required
               maxLength={4000}
-              placeholder="Detalhes, horario, equipamento..."
+              placeholder="Detalhes, horário, equipamento..."
             />
           </div>
           <button
             type="submit"
             disabled={submitting || !clientInfo}
-            className="w-full rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+            className="w-full rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-on-primary shadow-sm transition hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {submitting ? "Enviando..." : "Enviar chamado"}
+            {submitting ? "Enviando…" : "Enviar chamado"}
           </button>
         </form>
       )}
@@ -879,11 +885,11 @@ export function AbrirChamadoClient() {
           {!selectedTicketId && (
             <>
               {loadingClient && (
-                <p className="text-xs text-muted">Verificando cliente...</p>
+                <p className="text-xs text-muted">Verificando cliente…</p>
               )}
               {!loadingClient && publicCode.trim().length >= 3 && !clientInfo && (
                 <p className="text-sm text-danger">
-                  Codigo do cliente invalido ou API indisponivel.
+                  Não reconhecemos o código da empresa. Confira o link ou fale com o suporte.
                 </p>
               )}
               {clientInfo &&
@@ -901,14 +907,27 @@ export function AbrirChamadoClient() {
                       }
                       className="rounded-lg border border-border bg-surface px-4 py-2.5 text-sm font-semibold text-foreground transition hover:bg-background disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                      {myTicketsLoading ? "Atualizando..." : "Atualizar lista"}
+                      {myTicketsLoading ? "Atualizando…" : "Atualizar lista"}
                     </button>
                   </div>
                 )}
               {myTickets && myTickets.length === 0 && !myTicketsLoading && (
-                <p className="text-sm text-muted">
-                  Nenhum chamado desta maquina ainda.
-                </p>
+                <div className="rounded-xl border border-dashed border-border bg-surface px-4 py-8 text-center">
+                  <p className="text-sm font-semibold text-foreground">
+                    Nenhum chamado ainda
+                  </p>
+                  <p className="mt-1 text-sm text-muted">
+                    Quando você abrir um chamado, ele aparece aqui para
+                    acompanhar.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setTab("novo")}
+                    className="mt-4 min-h-10 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-on-primary hover:bg-primary-hover"
+                  >
+                    Abrir um chamado
+                  </button>
+                </div>
               )}
               {myTickets && myTickets.length > 0 && (
                 <div className="overflow-x-auto rounded-xl border border-border bg-surface">
@@ -975,11 +994,11 @@ export function AbrirChamadoClient() {
                   disabled={detailLoading}
                   className="rounded-lg border border-border bg-surface px-3 py-1.5 text-sm font-medium text-foreground transition hover:bg-background disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {detailLoading ? "Atualizando..." : "Atualizar"}
+                  {detailLoading ? "Atualizando…" : "Atualizar"}
                 </button>
               </div>
               {detailLoading && (
-                <p className="text-sm text-muted">Carregando chamado...</p>
+                <p className="text-sm text-muted">Carregando chamado…</p>
               )}
               {detail && !detailLoading && (
                 <>
@@ -1002,12 +1021,12 @@ export function AbrirChamadoClient() {
                   </div>
                   <div>
                     <h3 className="mb-2 text-xs font-semibold uppercase text-muted">
-                      Historico
+                      Histórico
                     </h3>
                     <ul className="max-h-[320px] space-y-3 overflow-y-auto rounded-lg border border-border bg-surface p-3">
                       {detail.comments.length === 0 && (
                         <li className="text-sm text-muted">
-                          Ainda nao ha mensagens.
+                          Ainda não há mensagens.
                         </li>
                       )}
                       {detail.comments.map((c) => (
@@ -1030,16 +1049,17 @@ export function AbrirChamadoClient() {
                   </div>
                   {isTerminalStatus(detail.status) ? (
                     <p className="rounded-lg border border-border bg-background/80 px-3 py-3 text-sm text-muted">
-                      Este chamado esta encerrado (resolvido ou fechado) e nao aceita mais
+                      Este chamado está encerrado (resolvido ou fechado) e não aceita mais
                       mensagens nem pode ser reaberto por aqui.
                     </p>
                   ) : (
                     <form onSubmit={sendReply} className="space-y-2">
-                      <label className="block text-xs font-medium uppercase text-muted">
+                      <label className="block text-xs font-medium uppercase text-muted" htmlFor="portal-resposta">
                         Sua resposta
                       </label>
                       <textarea
                         className="min-h-[100px] w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground outline-none ring-primary focus:ring-2"
+                        id="portal-resposta"
                         value={replyBody}
                         onChange={(e) => setReplyBody(e.target.value)}
                         maxLength={4000}
@@ -1048,9 +1068,9 @@ export function AbrirChamadoClient() {
                       <button
                         type="submit"
                         disabled={replySending}
-                        className="w-full rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+                        className="w-full rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-on-primary shadow-sm transition hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
                       >
-                        {replySending ? "Enviando..." : "Enviar mensagem"}
+                        {replySending ? "Enviando…" : "Enviar mensagem"}
                       </button>
                     </form>
                   )}

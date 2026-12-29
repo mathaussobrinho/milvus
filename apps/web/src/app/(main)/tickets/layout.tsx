@@ -4,7 +4,7 @@ import { TicketsModuleShell } from "./TicketsModuleShell";
 function TicketsShellFallback() {
   return (
     <div className="border-b border-border bg-surface px-6 py-4 text-sm text-muted">
-      Carregando tickets…
+      Carregando chamados…
     </div>
   );
 }

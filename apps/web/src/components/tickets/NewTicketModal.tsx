@@ -4,6 +4,8 @@ import { apiFetch } from "@/lib/client-api";
 import { showToast } from "@/lib/toast";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { X } from "lucide-react";
+import { useModalA11y } from "@/components/ui/useModalA11y";
 
 type DeviceOption = {
   id: string;
@@ -23,6 +25,7 @@ type Props = {
 
 export function NewTicketModal({ open, onClose }: Props) {
   const router = useRouter();
+  const dialogRef = useModalA11y<HTMLDivElement>(open, onClose);
   const [title, setTitle] = useState("");
   const [clientMessage, setClientMessage] = useState("");
   const [internalNotes, setInternalNotes] = useState("");
@@ -114,23 +117,23 @@ export function NewTicketModal({ open, onClose }: Props) {
       });
       if (!res.ok) {
         const j = (await res.json().catch(() => null)) as { error?: string } | null;
-        const message = j?.error ?? "Falha ao criar ticket.";
+        const message = j?.error ?? "Falha ao criar chamado.";
         setError(message);
-        showToast({ title: "Erro ao abrir ticket", description: message, variant: "error" });
+        showToast({ title: "Erro ao abrir chamado", description: message, variant: "error" });
         return;
       }
       onClose();
       router.refresh();
       showToast({
-        title: "Ticket aberto",
+        title: "Chamado aberto",
         description: "Chamado criado com sucesso.",
         variant: "success",
       });
     } catch {
-      setError("Nao foi possivel conectar a API.");
+      setError("Não foi possível conectar a API.");
       showToast({
-        title: "Erro ao abrir ticket",
-        description: "Nao foi possivel conectar a API.",
+        title: "Erro ao abrir chamado",
+        description: "Não foi possível conectar a API.",
         variant: "error",
       });
     } finally {
@@ -145,26 +148,26 @@ export function NewTicketModal({ open, onClose }: Props) {
       aria-modal="true"
       aria-labelledby="new-ticket-title"
     >
-      <div className="relative flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-border bg-surface shadow-2xl">
+      <div ref={dialogRef} tabIndex={-1} className="relative flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-border bg-surface shadow-2xl">
         <div className="flex items-start justify-between border-b border-border px-5 py-4">
           <div>
             <h2
               id="new-ticket-title"
               className="text-lg font-semibold text-foreground"
             >
-              Novo ticket
+              Novo chamado
             </h2>
             <p className="mt-0.5 text-sm text-muted">
-              Registre um chamado para a empresa cliente (solicitante obrigatorio).
+              Registre um chamado para a empresa cliente (solicitante obrigatório).
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg px-2 py-1 text-sm text-muted hover:bg-background hover:text-foreground"
+            className="flex min-h-10 min-w-10 items-center justify-center rounded-lg text-muted hover:bg-background hover:text-foreground"
             aria-label="Fechar"
           >
-            ✕
+            <X className="h-5 w-5" aria-hidden />
           </button>
         </div>
 
@@ -209,7 +212,7 @@ export function NewTicketModal({ open, onClose }: Props) {
                   className="mt-1.5 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder="Ex.: VPN caiu no hotel X"
+                  placeholder="Ex.: VPN caiu na unidade central"
                 />
               </div>
               <div>
@@ -219,8 +222,8 @@ export function NewTicketModal({ open, onClose }: Props) {
                 >
                   Relato do solicitante
                 </label>
-                <p className="mt-0.5 text-[11px] text-muted">
-                  Texto informado pelo cliente; nao pode ser alterado depois.
+                <p className="mt-0.5 text-xs text-muted">
+                  Texto informado pelo cliente; não pode ser alterado depois.
                 </p>
                 <textarea
                   id="nt-client-msg"
@@ -236,7 +239,7 @@ export function NewTicketModal({ open, onClose }: Props) {
                   className="text-xs font-medium uppercase tracking-wide text-muted"
                   htmlFor="nt-internal"
                 >
-                  Observacoes internas (opcional)
+                  Observações internas (opcional)
                 </label>
                 <textarea
                   id="nt-internal"
@@ -246,15 +249,6 @@ export function NewTicketModal({ open, onClose }: Props) {
                   onChange={(e) => setInternalNotes(e.target.value)}
                   placeholder="Notas da equipe..."
                 />
-              </div>
-              <div
-                className="flex min-h-[100px] cursor-default flex-col items-center justify-center rounded-lg border border-dashed border-border bg-background/80 px-4 py-6 text-center text-sm text-muted"
-                title="Upload em fase 2"
-              >
-                Anexos
-                <span className="mt-1 text-xs">
-                  Arraste arquivos aqui (em breve)
-                </span>
               </div>
             </div>
 
@@ -273,9 +267,9 @@ export function NewTicketModal({ open, onClose }: Props) {
                   onChange={(e) => setPriority(e.target.value)}
                 >
                   <option value="low">Baixa</option>
-                  <option value="medium">Media</option>
+                  <option value="medium">Média</option>
                   <option value="high">Alta</option>
-                  <option value="critical">Critica</option>
+                  <option value="critical">Crítica</option>
                 </select>
               </div>
               <div>
@@ -299,19 +293,6 @@ export function NewTicketModal({ open, onClose }: Props) {
                   ))}
                 </select>
               </div>
-              <fieldset className="space-y-2 rounded-lg border border-border bg-background/70 p-3">
-                <legend className="px-1 text-xs text-muted">
-                  Em construcao
-                </legend>
-                <div className="text-sm text-muted">
-                  <p>Tipo, Mesa e Analista ficam desabilitados ate o modelo.</p>
-                  <input
-                    disabled
-                    className="mt-2 w-full cursor-not-allowed rounded border border-border bg-surface px-2 py-1.5 text-sm text-muted"
-                    placeholder="Selecione a mesa antes"
-                  />
-                </div>
-              </fieldset>
             </div>
           </div>
 
@@ -330,9 +311,9 @@ export function NewTicketModal({ open, onClose }: Props) {
             <button
               type="submit"
               disabled={loading}
-              className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-white hover:opacity-95 disabled:opacity-50"
+              className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-on-primary hover:bg-primary-hover disabled:opacity-50"
             >
-              {loading ? "Enviando..." : "Abrir ticket"}
+              {loading ? "Enviando…" : "Abrir chamado"}
             </button>
           </div>
         </form>

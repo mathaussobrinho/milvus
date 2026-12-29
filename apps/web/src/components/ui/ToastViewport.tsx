@@ -2,13 +2,22 @@
 
 import { getToastEventName, type ToastPayload } from "@/lib/toast";
 import { useEffect, useMemo, useState } from "react";
+import { CircleCheck, CircleX, Info, X } from "lucide-react";
 
 type ToastItem = ToastPayload & { id: string };
 
 function variantClasses(variant: ToastPayload["variant"]) {
-  if (variant === "success") return "border-emerald-500/40 bg-emerald-500/10";
-  if (variant === "error") return "border-red-500/40 bg-red-500/10";
+  if (variant === "success") return "border-success/40 bg-surface";
+  if (variant === "error") return "border-danger/40 bg-surface";
   return "border-border bg-surface";
+}
+
+function VariantIcon({ variant }: { variant: ToastPayload["variant"] }) {
+  if (variant === "success")
+    return <CircleCheck className="h-5 w-5 shrink-0 text-success" aria-hidden />;
+  if (variant === "error")
+    return <CircleX className="h-5 w-5 shrink-0 text-danger" aria-hidden />;
+  return <Info className="h-5 w-5 shrink-0 text-info" aria-hidden />;
 }
 
 export function ToastViewport() {
@@ -47,10 +56,25 @@ export function ToastViewport() {
         <div
           key={t.id}
           role="status"
-          className={`pointer-events-auto rounded-lg border px-3 py-2 shadow-lg ${variantClasses(t.variant)}`}
+          className={`pointer-events-auto flex items-start gap-2.5 rounded-lg border px-3 py-2 shadow-lg ${variantClasses(t.variant)}`}
         >
-          <p className="text-sm font-semibold text-foreground">{t.title}</p>
-          {t.description ? <p className="mt-0.5 text-xs text-muted">{t.description}</p> : null}
+          <VariantIcon variant={t.variant} />
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-semibold text-foreground">{t.title}</p>
+            {t.description ? (
+              <p className="mt-0.5 text-xs text-muted">{t.description}</p>
+            ) : null}
+          </div>
+          <button
+            type="button"
+            aria-label="Fechar aviso"
+            onClick={() =>
+              setToasts((prev) => prev.filter((x) => x.id !== t.id))
+            }
+            className="flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-background hover:text-foreground"
+          >
+            <X className="h-4 w-4" aria-hidden />
+          </button>
         </div>
       ))}
     </div>

@@ -1,18 +1,6 @@
-import { getApiBase } from "@/lib/api";
+import { redirect } from "next/navigation";
 
-export default function IntegracoesPage() {
-  const api = getApiBase();
-
-  return (
-    <div className="space-y-4 p-6 text-sm text-muted">
-      <p>
-        URL da API configurada em{" "}
-        <code className="rounded bg-surface px-1 text-foreground">{api}</code>
-      </p>
-      <p>
-        Proximos passos: login, multi-tenant, webhooks, e-mail e politicas de
-        SLA.
-      </p>
-    </div>
-  );
+// Sem tela vazia: Configurações abre no que existe (Perfil).
+export default function Page() {
+  redirect("/configuracoes/perfil");
 }

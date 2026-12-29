@@ -2,28 +2,48 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+/*
+ * Identidade VisoHelp — service desk.
+ * Paleta própria: teal (verde-azulado) + grafite esverdeado.
+ * Vermelho é só perigo; âmbar só aviso; verde só sucesso; azul só informação.
+ * Ver docs/identidade-visual.md para os tokens e os contrastes medidos.
+ */
 :root {
   color-scheme: light;
-  --background: #eef1f8;
+  --background: #f2f5f4;
   --surface: #ffffff;
-  --foreground: #1e2430;
-  --muted: #5c6473;
-  --primary: #0048ff;
-  --danger: #c8102e;
-  --black: #2a3140;
-  --border: #cdd5e4;
+  --foreground: #17211f;
+  --muted: #52615d;
+  --primary: #0f766e;
+  --primary-hover: #115e59;
+  --on-primary: #ffffff;
+  --accent: #134e4a;
+  --success: #15803d;
+  --warning: #b45309;
+  --info: #0369a1;
+  --danger: #b91c1c;
+  --on-danger: #ffffff;
+  --black: #22302d;
+  --border: #d3ddda;
 }
 
 .dark {
   color-scheme: dark;
-  --background: #0d1118;
-  --surface: #161c28;
-  --foreground: #e9ecf2;
-  --muted: #94a0b5;
-  --primary: #4d7cff;
-  --danger: #f2556d;
-  --black: #c8d0e0;
-  --border: #2a3448;
+  --background: #0c1211;
+  --surface: #151d1b;
+  --foreground: #e6efec;
+  --muted: #a3b5b0;
+  --primary: #2dd4bf;
+  --primary-hover: #5eead4;
+  --on-primary: #04211c;
+  --accent: #99f6e4;
+  --success: #4ade80;
+  --warning: #fbbf24;
+  --info: #38bdf8;
+  --danger: #f87171;
+  --on-danger: #2a0a0a;
+  --black: #c9d8d3;
+  --border: #2a3734;
 }
 
 @theme inline {
@@ -32,7 +52,14 @@
   --color-foreground: var(--foreground);
   --color-muted: var(--muted);
   --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-on-primary: var(--on-primary);
+  --color-accent: var(--accent);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-info: var(--info);
   --color-danger: var(--danger);
+  --color-on-danger: var(--on-danger);
   --color-black: var(--black);
   --color-border: var(--border);
   --font-sans: var(--font-geist-sans);
@@ -43,12 +70,12 @@ body {
   background: var(--background);
   background-image: radial-gradient(
       ellipse 120% 80% at 100% 0%,
-      rgba(0, 72, 255, 0.07),
+      rgba(15, 118, 110, 0.08),
       transparent 55%
     ),
     radial-gradient(
       ellipse 80% 50% at 0% 100%,
-      rgba(200, 16, 46, 0.05),
+      rgba(19, 78, 74, 0.06),
       transparent 50%
     );
   color: var(--foreground);
@@ -58,16 +85,46 @@ body {
 .dark body {
   background-image: radial-gradient(
       ellipse 120% 80% at 100% 0%,
-      rgba(77, 124, 255, 0.12),
+      rgba(45, 212, 191, 0.1),
       transparent 55%
     ),
     radial-gradient(
       ellipse 80% 50% at 0% 100%,
-      rgba(242, 85, 109, 0.06),
+      rgba(19, 78, 74, 0.14),
       transparent 50%
     );
 }
 
 * {
   border-color: var(--border);
+}
+
+/* Foco visível em tudo que é operável por teclado. */
+:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+/* Alvos de toque mínimos (40px) nos controles. */
+button,
+select,
+input:not([type="checkbox"]):not([type="radio"]),
+[role="button"] {
+  min-height: 2.5rem;
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+  min-height: 1.25rem;
+  min-width: 1.25rem;
+  accent-color: var(--primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
 }

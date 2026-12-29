@@ -1,5 +1,6 @@
-import { PlaceholderCadastro } from "@/components/cadastros/PlaceholderCadastro";
+import { redirect } from "next/navigation";
 
-export default function ExpedientesPage() {
-  return <PlaceholderCadastro titulo="Expedientes" />;
+// Rota antiga de cadastro ainda não existente: não promete o que não entrega.
+export default function Page() {
+  redirect("/cadastros/clientes");
 }

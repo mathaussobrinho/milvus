@@ -1,9 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { InventarioFiltersStrip } from "@/components/inventario/InventarioFiltersStrip";
 import { DeviceDetailModal } from "@/components/inventario/DeviceDetailModal";
+import Link from "next/link";
+import { Download, SearchX } from "lucide-react";
+import { EmptyState } from "@/components/ui/States";
+import { Pagination, paginate } from "@/components/ui/Pagination";
 import {
   formatAntivirusSummary,
   formatHardwareSummaryLine,
@@ -44,30 +48,25 @@ type Props = {
 export function InventarioWorkspace({ initialDevices, initialClients }: Props) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const [devices, setDevices] = useState<DeviceRow[]>(initialDevices);
+  const devices = initialDevices;
   const [detailId, setDetailId] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
+  const pageSize = 20;
 
-  useEffect(() => {
-    setDevices(initialDevices);
-  }, [initialDevices]);
+  const clientParam = searchParams.get("client");
+  const filterClientId =
+    clientParam && uuidRe.test(clientParam) ? clientParam : null;
 
-  const filterClientId = useMemo(() => {
-    const c = searchParams.get("client");
-    if (c && uuidRe.test(c)) return c;
-    return null;
-  }, [searchParams]);
-
-  const filterOnline = useMemo((): "all" | "online" | "offline" => {
-    const o = searchParams.get("online");
-    if (o === "online" || o === "offline") return o;
-    return "all";
-  }, [searchParams]);
+  const onlineParam = searchParams.get("online");
+  const filterOnline: "all" | "online" | "offline" =
+    onlineParam === "online" || onlineParam === "offline"
+      ? onlineParam
+      : "all";
 
   const filterSearchRaw = searchParams.get("q") ?? "";
   const filterSearch = filterSearchRaw.trim().toLowerCase();
 
-  const filtered = useMemo(() => {
-    return devices.filter((d) => {
+  const filtered = devices.filter((d) => {
       if (filterClientId && d.clientId !== filterClientId) return false;
       if (filterOnline === "online" && !d.isOnline) return false;
       if (filterOnline === "offline" && d.isOnline) return false;
@@ -90,16 +89,25 @@ export function InventarioWorkspace({ initialDevices, initialClients }: Props) {
       }
       return true;
     });
-  }, [devices, filterClientId, filterOnline, filterSearch]);
+
+  const effectivePage = Math.min(
+    page,
+    Math.max(1, Math.ceil(filtered.length / pageSize)),
+  );
 
   const hasActiveFilters = Boolean(
     filterClientId || filterOnline !== "all" || filterSearchRaw.trim(),
   );
 
-  function navigateWithQuery(next: URLSearchParams) {
-    const s = next.toString();
-    router.replace(s ? `/inventario?${s}` : "/inventario", { scroll: false });
-  }
+  const navigateWithQuery = useCallback(
+    (next: URLSearchParams) => {
+      const s = next.toString();
+      router.replace(s ? `/inventario?${s}` : "/inventario", {
+        scroll: false,
+      });
+    },
+    [router],
+  );
 
   const setFilterClient = useCallback(
     (clientId: string | null) => {
@@ -108,7 +116,7 @@ export function InventarioWorkspace({ initialDevices, initialClients }: Props) {
       else q.delete("client");
       navigateWithQuery(q);
     },
-    [searchParams, router],
+    [searchParams, navigateWithQuery],
   );
 
   const setFilterOnline = useCallback(
@@ -118,7 +126,7 @@ export function InventarioWorkspace({ initialDevices, initialClients }: Props) {
       else q.set("online", value);
       navigateWithQuery(q);
     },
-    [searchParams, router],
+    [searchParams, navigateWithQuery],
   );
 
   const setSearch = useCallback(
@@ -128,19 +136,19 @@ export function InventarioWorkspace({ initialDevices, initialClients }: Props) {
       else p.delete("q");
       navigateWithQuery(p);
     },
-    [searchParams, router],
+    [searchParams, navigateWithQuery],
   );
 
   const clearAll = useCallback(() => {
     navigateWithQuery(new URLSearchParams());
-  }, [router]);
+  }, [navigateWithQuery]);
 
   function refreshList() {
     router.refresh();
   }
 
   return (
-    <div className="flex-1 p-6">
+    <div className="flex-1 p-4 sm:p-6">
       <InventarioFiltersStrip
         clients={initialClients}
         filterClientId={filterClientId}
@@ -154,10 +162,38 @@ export function InventarioWorkspace({ initialDevices, initialClients }: Props) {
       />
 
       {devices.length === 0 ? (
-        <p className="text-sm text-muted">
-          Nenhum dispositivo. Execute o agente Windows para registrar esta maquina.
-        </p>
+        <EmptyState
+          title="Nenhum dispositivo no inventário"
+          description="Instale o agente Windows nas máquinas dos clientes e elas aparecem aqui automaticamente."
+          action={
+            <Link
+              href="/configuracoes/agente"
+              className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-on-primary hover:bg-primary-hover"
+            >
+              <Download className="h-4 w-4" aria-hidden />
+              Baixar o agente
+            </Link>
+          }
+        />
+      ) : filtered.length === 0 ? (
+        <EmptyState
+          title="Nenhum dispositivo com esses filtros"
+          description="Ajuste a busca ou limpe os filtros para ver o inventário completo."
+          action={
+            hasActiveFilters ? (
+              <button
+                type="button"
+                onClick={clearAll}
+                className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-border bg-surface px-4 py-2 text-sm font-semibold text-foreground hover:bg-background"
+              >
+                <SearchX className="h-4 w-4" aria-hidden />
+                Limpar filtros
+              </button>
+            ) : undefined
+          }
+        />
       ) : (
+        <>
         <div className="overflow-x-auto rounded-xl border border-border bg-surface shadow-sm">
           <table className="min-w-full text-left text-sm">
             <thead className="border-b border-border bg-background text-xs uppercase text-muted">
@@ -165,20 +201,20 @@ export function InventarioWorkspace({ initialDevices, initialClients }: Props) {
                 <th className="px-4 py-3 font-medium">Status</th>
                 <th className="px-4 py-3 font-medium">Cliente</th>
                 <th className="px-4 py-3 font-medium">Dispositivo</th>
-                <th className="px-4 py-3 font-medium">Ultimo boot SO</th>
+                <th className="px-4 py-3 font-medium">Último boot SO</th>
                 <th className="px-4 py-3 font-medium">Alertas</th>
-                <th className="px-4 py-3 font-medium">Tickets</th>
-                <th className="px-4 py-3 font-medium">Ultima sync</th>
+                <th className="px-4 py-3 font-medium">Chamados</th>
+                <th className="px-4 py-3 font-medium">Última sync</th>
                 <th className="min-w-[220px] max-w-md px-4 py-3 font-medium">
                   RAM · Disco · CPU · GPU
                 </th>
                 <th className="min-w-[140px] max-w-xs px-4 py-3 font-medium">
-                  Antivirus
+                  Antivírus
                 </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
-              {filtered.map((d) => (
+              {paginate(filtered, effectivePage, pageSize).map((d) => (
                 <tr
                   key={d.id}
                   className="cursor-pointer hover:bg-background/80"
@@ -196,13 +232,13 @@ export function InventarioWorkspace({ initialDevices, initialClients }: Props) {
                     <span
                       className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold ${
                         d.isOnline
-                          ? "bg-primary/15 text-primary"
-                          : "bg-danger/15 text-danger"
+                          ? "bg-success/12 text-success"
+                          : "bg-muted/15 text-muted"
                       }`}
                     >
                       <span
                         className={`h-1.5 w-1.5 rounded-full ${
-                          d.isOnline ? "bg-primary" : "bg-danger"
+                          d.isOnline ? "bg-success" : "bg-muted"
                         }`}
                       />
                       {d.isOnline ? "Online" : "Offline"}
@@ -255,12 +291,15 @@ export function InventarioWorkspace({ initialDevices, initialClients }: Props) {
               ))}
             </tbody>
           </table>
-          {filtered.length === 0 ? (
-            <p className="p-4 text-center text-sm text-muted">
-              Nenhum dispositivo com os filtros atuais.
-            </p>
-          ) : null}
         </div>
+        <Pagination
+          page={effectivePage}
+          pageSize={pageSize}
+          total={filtered.length}
+          onPageChange={setPage}
+          itemLabel="dispositivos"
+        />
+        </>
       )}
 
       {detailId ? (

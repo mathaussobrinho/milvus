@@ -38,7 +38,7 @@ export function LoginForm() {
         body: JSON.stringify({ email, password }),
       });
       if (!res.ok) {
-        setError("E-mail ou senha invalidos.");
+        setError("E-mail ou senha inválidos.");
         return;
       }
       const data = (await res.json()) as LoginResponse;
@@ -96,7 +96,7 @@ export function LoginForm() {
         <button
           type="submit"
           disabled={busy}
-          className="w-full rounded-lg bg-primary py-2.5 text-sm font-semibold text-white transition hover:bg-primary/90 disabled:opacity-50"
+          className="w-full rounded-lg bg-primary py-2.5 text-sm font-semibold text-on-primary transition hover:bg-primary/90 disabled:opacity-50"
         >
           {busy ? "Entrando..." : "Entrar"}
         </button>
@@ -105,6 +105,15 @@ export function LoginForm() {
       <p className="mt-6 text-center text-sm text-muted">
         <Link href="/esqueci-senha" className="text-primary hover:underline">
           Esqueci a senha
+        </Link>
+      </p>
+      <p className="mt-3 border-t border-border pt-4 text-center text-sm text-muted">
+        Sua empresa ainda não usa o VisoHelp?{" "}
+        <Link
+          href="/cadastro-empresa"
+          className="font-semibold text-primary hover:underline"
+        >
+          Criar conta e testar grátis
         </Link>
       </p>
     </div>
