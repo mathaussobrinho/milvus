@@ -15,6 +15,8 @@ public class TicketEvent
     public string Type { get; set; } = string.Empty;
     public string ActorName { get; set; } = string.Empty;
     public Guid? ActorAnalystId { get; set; }
+    /// <summary>analyst | service | portal | system</summary>
+    public string ActorType { get; set; } = "analyst";
     public string? Details { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }

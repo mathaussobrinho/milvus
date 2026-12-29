@@ -4,8 +4,8 @@ public class Device
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public string TenantId { get; set; } = "default";
-    /// <summary>Chave estavel do agente (upsert).</summary>
-    public string AgentKey { get; set; } = string.Empty;
+    /// <summary>Hash SHA-256 (hex) da chave do agente. A chave em claro nunca fica no banco.</summary>
+    public string AgentKeyHash { get; set; } = string.Empty;
     /// <summary>Cliente cadastrado quando o sync envia codigo publico.</summary>
     public Guid? ClientId { get; set; }
     public Client? Client { get; set; }
@@ -31,4 +31,5 @@ public class Device
     public bool IsOnline { get; set; } = true;
     public DateTimeOffset LastSeenAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 }

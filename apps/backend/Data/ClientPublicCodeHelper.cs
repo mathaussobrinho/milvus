@@ -27,13 +27,19 @@ public static class ClientPublicCodeHelper
                 return code;
         }
 
-        throw new InvalidOperationException("Nao foi possivel gerar codigo unico para o cliente.");
+        throw new InvalidOperationException("Não foi possível gerar código único para o cliente.");
     }
 
-    public static async Task BackfillMissingCodesAsync(VisoHelpDbContext db, CancellationToken ct = default)
+    /// <summary>
+    /// Preenche código ausente e rotaciona código legado curto (&lt;10 chars,
+    /// enumerável). ATENÇÃO deploy: cliente com código antigo precisa do novo
+    /// código (painel) p/ portal/agente voltarem a funcionar.
+    /// </summary>
+    public static async Task BackfillMissingCodesAsync(
+        VisoHelpDbContext db, ILogger? logger = null, CancellationToken ct = default)
     {
         var need = await db.Clients.IgnoreQueryFilters()
-            .Where(c => c.PublicCode == null || c.PublicCode == "")
+            .Where(c => c.PublicCode == null || c.PublicCode == "" || c.PublicCode.Length < 10)
             .ToListAsync(ct);
         foreach (var c in need)
         {
@@ -42,6 +48,11 @@ public static class ClientPublicCodeHelper
         }
 
         if (need.Count > 0)
+        {
             await db.SaveChangesAsync(ct);
+            logger?.LogWarning(
+                "{Count} código(s) público(s) gerado(s)/rotacionado(s) (ausente ou legado curto). " +
+                "Informe o novo código aos clientes afetados pelo painel.", need.Count);
+        }
     }
 }

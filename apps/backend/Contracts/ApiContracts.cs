@@ -26,7 +26,9 @@ public record CreateTicketRequest(
     string? InternalNotes,
     string Priority,
     Guid? ClientId,
-    Guid? DeviceId);
+    Guid? DeviceId,
+    /// <summary>Alias aceito de InternalNotes (antes era descartado em silêncio).</summary>
+    string? Description = null);
 
 public record PatchTicketRequest(
     string? Status,
@@ -37,7 +39,9 @@ public record PatchTicketRequest(
     Guid? ClientId,
     Guid? DeviceId,
     Guid? AssigneeAnalystId,
-    bool? UpdateAssignee);
+    bool? UpdateAssignee,
+    bool? ClearClientId = null,
+    bool? ClearDeviceId = null);
 
 public record DeviceListItemDto(
     Guid Id,
@@ -120,7 +124,8 @@ public record PublicCreateTicketRequest(
     string? RequesterPhone,
     string? RequesterDepartment,
     string? RequesterRole,
-    string? AgentKey);
+    string? AgentKey,
+    string? CaptchaToken = null);
 
 /// <summary>Perfil do solicitante para pre-preencher o portal (atalho com agentKey).</summary>
 public record PublicRequesterProfileDto(
@@ -154,7 +159,9 @@ public record PublicTicketDetailForClientDto(
     string? RequesterName,
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt,
-    IReadOnlyList<PublicTicketCommentForClientDto> Comments);
+    IReadOnlyList<PublicTicketCommentForClientDto> Comments,
+    DateTimeOffset? SlaResolutionDueAt = null,
+    string? AssigneeName = null);
 
 /// <summary>Comentario publico: use <see cref="AgentKey"/> (atalho do agente) ou <see cref="RequesterEmail"/> (legado).</summary>
 public record PublicTicketCommentCreateRequest(
@@ -227,7 +234,7 @@ public record AnalystListItemDto(
     DateTimeOffset UpdatedAt,
     string Role = "Analista");
 
-public record CreateAnalystRequest(string Name, string Email, string Password, bool? MustChangePasswordOnNextLogin, string? Phone);
+public record CreateAnalystRequest(string Name, string Email, string Password, bool? MustChangePasswordOnNextLogin, string? Phone, string? Role = null);
 
 public record PatchAnalystRequest(string? Name, string? Email, string? Password, bool? MustChangePassword, string? Phone, string? Role = null);
 
@@ -334,14 +341,18 @@ public record SignupRequest(
     string AdminName,
     string Email,
     string Password,
-    string? Slug = null);
+    string? Slug = null,
+    bool? AcceptTerms = null,
+    string? CaptchaToken = null);
+
+public record VerifyEmailRequest(string Email, string Token, string? TenantSlug = null);
 
 public record ChangePasswordRequest(string CurrentPassword, string NewPassword);
 
 /// <summary>Pede o token do solicitante por e-mail (portal sem e-mail digitado como senha).</summary>
 public record RequesterAccessRequest(string PublicCode, string Email);
 
-public record CreateServiceKeyRequest(string Name, string? Scopes = null);
+public record CreateServiceKeyRequest(string Name, string? Scopes = null, DateTimeOffset? ExpiresAt = null);
 
 public record ServiceKeyDto(
     Guid Id,
@@ -350,7 +361,8 @@ public record ServiceKeyDto(
     string Scopes,
     DateTimeOffset? LastUsedAt,
     DateTimeOffset? RevokedAt,
-    DateTimeOffset CreatedAt);
+    DateTimeOffset CreatedAt,
+    DateTimeOffset? ExpiresAt = null);
 
 public record PatchTenantRequest(
     string? Name,

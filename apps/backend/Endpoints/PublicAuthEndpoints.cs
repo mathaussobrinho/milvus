@@ -13,6 +13,7 @@ public static class PublicAuthEndpoints
     public static void MapPublicV1Endpoints(this RouteGroupBuilder pub, IHostEnvironment env)
     {
         pub.MapPost("/auth/signup", SignupAsync).RequireRateLimiting("auth");
+        pub.MapPost("/auth/verify-email", VerifyEmailAsync).RequireRateLimiting("auth");
         pub.MapPost("/auth/login", LoginAsync).RequireRateLimiting("auth");
         pub.MapPost("/auth/forgot-password", ForgotPasswordAsync).RequireRateLimiting("auth");
         pub.MapPost("/auth/reset-password", ResetPasswordAsync).RequireRateLimiting("auth");
@@ -47,7 +48,7 @@ public static class PublicAuthEndpoints
         {
             if (CharUnicodeInfo.GetUnicodeCategory(ch) == UnicodeCategory.NonSpacingMark)
                 continue;
-            if (char.IsLetterOrDigit(ch))
+            if (ch is >= 'a' and <= 'z' or >= '0' and <= '9')
                 sb.Append(ch);
             else if (sb.Length > 0 && sb[^1] != '-')
                 sb.Append('-');
@@ -58,8 +59,38 @@ public static class PublicAuthEndpoints
 
     // ---------- Cadastro self-service + login (tenant resolvido pelo usuario) ----------
 
+    private static readonly HashSet<string> ReservedSlugs = new(StringComparer.Ordinal)
+    {
+        "default", "sysmath", "suporte", "admin", "administrador", "visohelp", "api", "app",
+        "www", "login", "signup", "cadastro", "portal", "ajuda", "help", "support",
+        "billing", "financeiro", "root", "system", "sistema", "master", "dizparo"
+    };
+
+    /// <summary>Captcha opcional: só exige quando Turnstile:SecretKey está configurado (front precisa enviar o token).</summary>
+    private static async Task<bool> CaptchaOkAsync(IConfiguration config, string? token, HttpContext http, CancellationToken ct)
+    {
+        var secret = config["Turnstile:SecretKey"]?.Trim();
+        if (string.IsNullOrWhiteSpace(secret))
+            return true;
+        if (string.IsNullOrWhiteSpace(token))
+            return false;
+        try
+        {
+            using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+            var response = await client.PostAsync("https://challenges.cloudflare.com/turnstile/v0/siteverify",
+                new FormUrlEncodedContent(new Dictionary<string, string>
+                {
+                    ["secret"] = secret, ["response"] = token,
+                    ["remoteip"] = http.Connection.RemoteIpAddress?.ToString() ?? ""
+                }), ct);
+            var json = await response.Content.ReadAsStringAsync(ct);
+            return json.Contains("\"success\":true") || json.Contains("\"success\": true");
+        }
+        catch { return false; }
+    }
+
     private static async Task<IResult> SignupAsync(
-        SignupRequest body, VisoHelpDbContext db, TenantContext tenantContext,
+        SignupRequest body, HttpContext http, IConfiguration config, VisoHelpDbContext db, TenantContext tenantContext,
         JwtTokenIssuer jwt, IEmailSender email, CancellationToken ct)
     {
         var error = Validation.First(
@@ -73,9 +104,11 @@ public static class PublicAuthEndpoints
 
         var slug = Slugify(string.IsNullOrWhiteSpace(body.Slug) ? body.CompanyName : body.Slug);
         if (slug.Length < 3)
-            return Validation.BadRequest("Informe um nome de empresa (ou slug) com pelo menos 3 caracteres validos.");
-        if (slug == Tenant.DefaultId)
-            return Validation.Conflict("Este slug e reservado.");
+            return Validation.BadRequest("Informe um nome de empresa (ou slug) com pelo menos 3 caracteres válidos.");
+        if (ReservedSlugs.Contains(slug))
+            return Validation.Conflict("Este slug é reservado.");
+        if (!await CaptchaOkAsync(config, body.CaptchaToken, http, ct))
+            return Validation.BadRequest("Verificação anti-robô falhou. Tente novamente.");
 
         tenantContext.BypassFilters();
         if (await db.Tenants.AnyAsync(t => t.Id == slug, ct))
@@ -90,6 +123,8 @@ public static class PublicAuthEndpoints
             Status = "trial",
             Plan = "trial",
             TrialEndsAt = now.AddDays(7),
+            TermsAcceptedAt = body.AcceptTerms == true ? now : null,
+            TermsAcceptedIp = body.AcceptTerms == true ? http.Connection.RemoteIpAddress?.ToString() : null,
             CreatedAt = now,
             UpdatedAt = now
         };
@@ -97,10 +132,11 @@ public static class PublicAuthEndpoints
         {
             TenantId = slug,
             Name = body.AdminName.Trim(),
-            Email = body.Email.Trim(),
-            PasswordHash = BCrypt.Net.BCrypt.HashPassword(body.Password.Trim()),
+            Email = emailNorm,
+            PasswordHash = BCrypt.Net.BCrypt.HashPassword(body.Password),
             MustChangePassword = false,
-            IsMaster = true,
+            // Admin de tenant não é master (master é só o do tenant default).
+            IsMaster = false,
             Role = AnalystRoles.Admin,
             LastLoginAt = now,
             CreatedAt = now,
@@ -113,6 +149,15 @@ public static class PublicAuthEndpoints
         db.Teams.Add(team);
         db.AnalystTeams.Add(new AnalystTeam { TenantId = slug, AnalystId = admin.Id, TeamId = team.Id });
         db.SlaPolicies.AddRange(SlaPolicy.DefaultsFor(slug));
+        var verifyToken = SecretTokens.NewToken();
+        db.EmailVerificationTokens.Add(new EmailVerificationToken
+        {
+            TenantId = slug, AnalystId = admin.Id, TokenHash = SecretTokens.Hash(verifyToken),
+            ExpiresAt = now.AddDays(7), CreatedAt = now
+        });
+        AdminAudit.Add(db, slug, null, "tenant_signup", "tenant", slug,
+            body.AcceptTerms == true ? "Signup com aceite de termos." : "Signup sem aceite de termos registrado.",
+            http.Connection.RemoteIpAddress?.ToString(), actorTypeOverride: "anonymous", actorNameOverride: admin.Email);
         try
         {
             await db.SaveChangesAsync(ct);
@@ -122,10 +167,14 @@ public static class PublicAuthEndpoints
             return Validation.Conflict("Ja existe uma empresa com este slug. Escolha outro.");
         }
 
+        var appUrl = Environment.GetEnvironmentVariable("APP_PUBLIC_URL")?.TrimEnd('/');
+        var verifyText = string.IsNullOrWhiteSpace(appUrl)
+            ? $"Código de verificação de e-mail (vale 7 dias): {verifyToken}"
+            : $"Confirme seu e-mail (vale 7 dias): {appUrl}/verify-email?email={Uri.EscapeDataString(emailNorm)}&tenant={slug}&token={Uri.EscapeDataString(verifyToken)}";
         await email.SendAsync(admin.Email,
-            "Bem-vindo ao VisoHelp",
-            $"Ola {admin.Name.Split(' ')[0]},\n\nSua empresa \"{tenant.Name}\" foi criada no VisoHelp (trial de 7 dias, ate {tenant.TrialEndsAt:dd/MM/yyyy}).\n" +
-            $"Slug da empresa: {slug}\nLogin: {emailNorm}", ct);
+            "Confirme seu e-mail - VisoHelp",
+            $"Olá {admin.Name.Split(' ')[0]},\n\nSua empresa \"{tenant.Name}\" foi criada no VisoHelp (teste de 7 dias, até {tenant.TrialEndsAt:dd/MM/yyyy}).\n" +
+            $"{verifyText}\nSlug da empresa: {slug}", ct, tenantId: slug);
 
         tenantContext.SetTenant(slug);
         var token = jwt.CreateAccessToken(admin, out var expiresIn);
@@ -133,31 +182,100 @@ public static class PublicAuthEndpoints
             new LoginResponse(token, expiresIn, ToMe(admin, ["Administradores"]), ToTenantDto(tenant)));
     }
 
+    private static async Task<IResult> VerifyEmailAsync(
+        VerifyEmailRequest body, VisoHelpDbContext db, TenantContext tenantContext, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(body.Email) || string.IsNullOrWhiteSpace(body.Token))
+            return Validation.BadRequest("E-mail e token são obrigatórios.");
+        var matches = await ResolveAnalystsAsync(db, tenantContext, body.Email, body.TenantSlug, ct);
+        var hash = SecretTokens.Hash(body.Token.Trim());
+        var now = DateTimeOffset.UtcNow;
+        foreach (var match in matches)
+        {
+            tenantContext.SetTenant(match.TenantId);
+            var row = await db.EmailVerificationTokens
+                .Where(x => x.AnalystId == match.Id && x.TokenHash == hash && x.ExpiresAt > now)
+                .FirstOrDefaultAsync(ct);
+            if (row is null) continue;
+            var tenant = await db.Tenants.FirstOrDefaultAsync(x => x.Id == match.TenantId, ct);
+            if (tenant is not null && tenant.EmailVerifiedAt is null)
+            {
+                tenant.EmailVerifiedAt = now;
+                tenant.UpdatedAt = now;
+            }
+            db.EmailVerificationTokens.Remove(row);
+            AdminAudit.Add(db, match.TenantId, null, "email_verified", "tenant", match.TenantId,
+                null, null, actorTypeOverride: "anonymous", actorNameOverride: match.Email);
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(new { message = "E-mail verificado. Obrigado!" });
+        }
+        return Validation.BadRequest("Token inválido ou expirado.");
+    }
+
+    // Hash dummy p/ igualar o tempo de resposta quando o e-mail não existe.
+    private static readonly string DummyHash = BCrypt.Net.BCrypt.HashPassword("dummy-password-para-timing");
+
     private static async Task<IResult> LoginAsync(
-        LoginRequest body, VisoHelpDbContext db, TenantContext tenantContext,
+        LoginRequest body, HttpContext http, VisoHelpDbContext db, TenantContext tenantContext,
         JwtTokenIssuer jwt, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(body.Email) || string.IsNullOrWhiteSpace(body.Password))
-            return Validation.BadRequest("E-mail e senha obrigatorios.");
+            return Validation.BadRequest("E-mail e senha obrigatórios.");
 
-        var analyst = await ResolveAnalystAsync(db, tenantContext, body.Email, body.TenantSlug, ct);
-        if (analyst is null)
+        var matches = await ResolveAnalystsAsync(db, tenantContext, body.Email, body.TenantSlug, ct);
+        if (matches.Count == 0)
+        {
+            _ = BCrypt.Net.BCrypt.Verify(body.Password, DummyHash);
             return Results.Unauthorized();
-        if (analyst == AmbiguousAnalyst)
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        var passwordMatches = matches
+            .Where(a => Validation.VerifyPassword(body.Password, a.PasswordHash)).ToList();
+        if (passwordMatches.Count == 0)
+        {
+            // Lockout progressivo por conta (só quando há um único candidato).
+            if (matches.Count == 1)
+            {
+                tenantContext.SetTenant(matches[0].TenantId);
+                var row = await db.Analysts.FirstOrDefaultAsync(a => a.Id == matches[0].Id, ct);
+                if (row is not null)
+                {
+                    row.FailedLoginCount++;
+                    if (row.FailedLoginCount >= 10)
+                    {
+                        row.LockedUntil = now.AddMinutes(15);
+                        row.FailedLoginCount = 0;
+                    }
+                    await db.SaveChangesAsync(ct);
+                }
+            }
+            return Results.Unauthorized();
+        }
+        // Ambiguidade só é revelada depois da senha correta.
+        if (passwordMatches.Count > 1)
             return Validation.Conflict("Este e-mail existe em mais de uma empresa. Informe o slug da empresa (tenantSlug).");
 
-        if (!BCrypt.Net.BCrypt.Verify(body.Password.Trim(), analyst.PasswordHash))
-            return Results.Unauthorized();
+        var analyst = passwordMatches[0];
+        if (analyst.LockedUntil is { } locked && locked > now)
+            return Results.Json(new { error = "Conta temporariamente bloqueada por tentativas inválidas. Tente novamente em alguns minutos.", code = "account_locked" },
+                statusCode: StatusCodes.Status429TooManyRequests);
 
         tenantContext.BypassFilters();
-        var tenant = await db.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Id == analyst.TenantId, ct);
-        if (tenant is { Status: "suspended" })
-            return Results.Json(new { error = "Empresa suspensa. Fale com o suporte." }, statusCode: StatusCodes.Status403Forbidden);
+        var tenant = await db.Tenants.AsNoTracking().FirstOrDefaultAsync(x => x.Id == analyst.TenantId, ct);
+        if (TenantAccess.BlockedResult(tenant, now) is { } blocked)
+            return blocked;
 
         tenantContext.SetTenant(analyst.TenantId);
-        var now = DateTimeOffset.UtcNow;
         await db.Analysts.Where(a => a.Id == analyst.Id)
-            .ExecuteUpdateAsync(s => s.SetProperty(a => a.LastLoginAt, now), ct);
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(a => a.LastLoginAt, now)
+                .SetProperty(a => a.FailedLoginCount, 0)
+                .SetProperty(a => a.LockedUntil, (DateTimeOffset?)null), ct);
+        AdminAudit.Add(db, analyst.TenantId, null, "login", "analyst", analyst.Id.ToString(),
+            null, http.Connection.RemoteIpAddress?.ToString(),
+            actorTypeOverride: "analyst", actorNameOverride: analyst.Name);
+        await db.SaveChangesAsync(ct);
 
         var token = jwt.CreateAccessToken(analyst, out var expiresIn);
         var groups = await GroupsAsync(db, analyst.Id, ct);
@@ -166,6 +284,20 @@ public static class PublicAuthEndpoints
     }
 
     private static readonly Analyst AmbiguousAnalyst = new() { Id = Guid.Empty };
+
+    private static async Task<List<Analyst>> ResolveAnalystsAsync(
+        VisoHelpDbContext db, TenantContext tenantContext, string email, string? tenantSlug, CancellationToken ct)
+    {
+        tenantContext.BypassFilters();
+        var emailNorm = NormalizeEmail(email);
+        var query = db.Analysts.AsNoTracking().Where(a => a.Email.ToLower() == emailNorm);
+        if (!string.IsNullOrWhiteSpace(tenantSlug))
+        {
+            var slug = tenantSlug.Trim().ToLowerInvariant();
+            query = query.Where(a => a.TenantId == slug);
+        }
+        return await query.Take(5).ToListAsync(ct);
+    }
 
     /// <summary>Resolve o analista por e-mail (+ slug opcional) sem vazar tenant.</summary>
     private static async Task<Analyst?> ResolveAnalystAsync(
@@ -206,15 +338,22 @@ public static class PublicAuthEndpoints
         IEmailSender email, IHostEnvironment env, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(body.Email))
-            return Validation.BadRequest("E-mail obrigatorio.");
+            return Validation.BadRequest("E-mail obrigatório.");
 
-        var message = "Se o e-mail estiver cadastrado, voce podera redefinir a senha com o link enviado.";
+        var message = "Se o e-mail estiver cadastrado, você poderá redefinir a senha com o link enviado.";
         var found = await ResolveAnalystAsync(db, tenantContext, body.Email, body.TenantSlug, ct);
         if (found is null || found == AmbiguousAnalyst)
             return Results.Ok(new { message });
 
         tenantContext.SetTenant(found.TenantId);
         var analyst = await db.Analysts.FirstAsync(a => a.Id == found.Id, ct);
+        // Cooldown por e-mail: pedido repetido não invalida o token vigente nem bombardeia a caixa.
+        var cooldownNow = DateTimeOffset.UtcNow;
+        var recent = await db.PasswordResetTokens.AsNoTracking()
+            .Where(x => x.AnalystId == analyst.Id && x.ExpiresAt > cooldownNow)
+            .OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync(ct);
+        if (recent is not null && recent.CreatedAt > cooldownNow.AddMinutes(-2) && !env.IsDevelopment())
+            return Results.Ok(new { message });
         var rawToken = SecretTokens.NewToken();
         await db.PasswordResetTokens.Where(t => t.AnalystId == analyst.Id).ExecuteDeleteAsync(ct);
         db.PasswordResetTokens.Add(new PasswordResetToken
@@ -229,10 +368,11 @@ public static class PublicAuthEndpoints
 
         var appUrl = Environment.GetEnvironmentVariable("APP_PUBLIC_URL")?.TrimEnd('/');
         var link = string.IsNullOrWhiteSpace(appUrl)
-            ? $"Token de redefinicao (vale 1 hora): {rawToken}"
-            : $"Redefina sua senha (vale 1 hora): {appUrl}/reset-password?email={Uri.EscapeDataString(analyst.Email)}&tenant={analyst.TenantId}&token={rawToken}";
-        await email.SendAsync(analyst.Email, "Redefinicao de senha - VisoHelp",
-            $"Ola {analyst.Name.Split(' ')[0]},\n\n{link}\n\nSe nao foi voce, ignore este e-mail.", ct);
+            ? $"Token de redefinição (vale 1 hora): {rawToken}"
+        // Token no fragmento (#), não na query: não vai pra log de proxy.
+            : $"Redefina sua senha (vale 1 hora): {appUrl}/reset-password#email={Uri.EscapeDataString(analyst.Email)}&tenant={analyst.TenantId}&token={rawToken}";
+        await email.SendAsync(analyst.Email, "Redefinição de senha - VisoHelp",
+            $"Olá {analyst.Name.Split(' ')[0]},\n\n{link}\n\nSe não foi você, ignore este e-mail.", ct, tenantId: analyst.TenantId);
 
         if (env.IsDevelopment())
             return Results.Ok(new { message, devResetToken = rawToken });
@@ -244,14 +384,14 @@ public static class PublicAuthEndpoints
     {
         if (string.IsNullOrWhiteSpace(body.Email) || string.IsNullOrWhiteSpace(body.Token) ||
             string.IsNullOrWhiteSpace(body.NewPassword))
-            return Validation.BadRequest("E-mail, token e nova senha sao obrigatorios.");
+            return Validation.BadRequest("E-mail, token e nova senha são obrigatórios.");
         var passwordError = Validation.Password(body.NewPassword);
         if (passwordError is not null)
             return Validation.BadRequest(passwordError);
 
         var found = await ResolveAnalystAsync(db, tenantContext, body.Email, body.TenantSlug, ct);
         if (found is null || found == AmbiguousAnalyst)
-            return Validation.BadRequest("Token invalido ou expirado.");
+            return Validation.BadRequest("Token inválido ou expirado.");
 
         tenantContext.SetTenant(found.TenantId);
         var analyst = await db.Analysts.FirstAsync(a => a.Id == found.Id, ct);
@@ -262,40 +402,70 @@ public static class PublicAuthEndpoints
             .OrderByDescending(t => t.CreatedAt)
             .FirstOrDefaultAsync(ct);
         if (tokenRow is null)
-            return Validation.BadRequest("Token invalido ou expirado.");
+            return Validation.BadRequest("Token inválido ou expirado.");
 
-        analyst.PasswordHash = BCrypt.Net.BCrypt.HashPassword(body.NewPassword.Trim());
+        // Consumo atômico do token: corrida com o mesmo token só passa uma vez.
+        var consumed = await db.PasswordResetTokens.Where(x => x.Id == tokenRow.Id).ExecuteDeleteAsync(ct);
+        if (consumed == 0)
+            return Validation.BadRequest("Token inválido ou expirado.");
+        analyst.PasswordHash = BCrypt.Net.BCrypt.HashPassword(body.NewPassword);
         analyst.MustChangePassword = false;
+        analyst.TokenVersion++; // revoga JWTs emitidos
+        analyst.FailedLoginCount = 0;
+        analyst.LockedUntil = null;
         analyst.UpdatedAt = DateTimeOffset.UtcNow;
-        db.PasswordResetTokens.Remove(tokenRow);
+        await db.PasswordResetTokens.Where(x => x.AnalystId == analyst.Id).ExecuteDeleteAsync(ct);
+        AdminAudit.Add(db, analyst.TenantId, null, "password_reset", "analyst", analyst.Id.ToString(),
+            null, null, actorTypeOverride: "anonymous", actorNameOverride: analyst.Email);
         await db.SaveChangesAsync(ct);
         return Results.NoContent();
     }
 
     // ---------- Portal publico (codigo do cliente resolve tenant+cliente) ----------
 
-    /// <summary>Resolve cliente+tenant pelo codigo publico e fixa o tenant da requisicao.</summary>
-    private static async Task<Client?> ResolveClientByCodeAsync(
+    /// <summary>Resolve cliente+tenant pelo código público, fixa o tenant e impõe suspensão/trial.</summary>
+    private static async Task<(Client? Client, IResult? Blocked)> ResolveClientByCodeAsync(
         VisoHelpDbContext db, TenantContext tenantContext, string? code, CancellationToken ct = default)
     {
         var normalized = NormalizePublicCode(code);
-        if (normalized.Length == 0)
-            return null;
+        if (normalized.Length == 0 || normalized.Length > 20)
+            return (null, null);
         tenantContext.BypassFilters();
         var client = await db.Clients.AsNoTracking().FirstOrDefaultAsync(c => c.PublicCode == normalized, ct);
-        if (client is not null)
-            tenantContext.SetTenant(client.TenantId);
-        return client;
+        if (client is null)
+            return (null, null);
+        tenantContext.SetTenant(client.TenantId);
+        var tenant = await db.Tenants.AsNoTracking().FirstOrDefaultAsync(x => x.Id == client.TenantId, ct);
+        return (client, TenantAccess.BlockedResult(tenant, DateTimeOffset.UtcNow));
+    }
+
+    /// <summary>Credencial do portal só em header (query vai pra log de proxy).</summary>
+    private static (string? AgentKey, string? RequesterToken, IResult? Error) PortalCredentials(HttpContext http)
+    {
+        if (http.Request.Query.ContainsKey("agentKey") || http.Request.Query.ContainsKey("requesterToken"))
+            return (null, null, Validation.BadRequest(
+                "Envie a credencial do portal nos headers X-Agent-Key / X-Requester-Token, não na URL."));
+        var agentKey = http.Request.Headers["X-Agent-Key"].ToString().Trim();
+        var token = http.Request.Headers["X-Requester-Token"].ToString().Trim();
+        return (agentKey.Length > 0 ? agentKey : null, token.Length > 0 ? token : null, null);
+    }
+
+    private static async Task<Device?> FindDeviceByAgentKeyAsync(
+        VisoHelpDbContext db, string agentKey, CancellationToken ct)
+    {
+        var hash = SecretTokens.Hash(agentKey.Trim());
+        return await db.Devices.AsNoTracking().FirstOrDefaultAsync(d => d.AgentKeyHash == hash, ct);
     }
 
     private static async Task<IResult> ClientByCodeAsync(
         string? code, VisoHelpDbContext db, TenantContext tenantContext, CancellationToken ct)
     {
         if (NormalizePublicCode(code).Length == 0)
-            return Validation.BadRequest("Codigo obrigatorio.");
-        var client = await ResolveClientByCodeAsync(db, tenantContext, code, ct);
+            return Validation.BadRequest("Código obrigatório.");
+        var (client, blocked) = await ResolveClientByCodeAsync(db, tenantContext, code, ct);
+        if (blocked is not null) return blocked;
         if (client is null)
-            return Results.NotFound();
+            return Validation.NotFound("Código inválido.");
         return Results.Ok(new PublicClientByCodeDto(client.Id, client.Name, client.PublicCode ?? ""));
     }
 
@@ -308,15 +478,15 @@ public static class PublicAuthEndpoints
         RequesterAccessRequest body, VisoHelpDbContext db, TenantContext tenantContext,
         IEmailSender email, IHostEnvironment env, CancellationToken ct)
     {
-        var message = "Se o e-mail estiver cadastrado neste cliente, enviamos um codigo de acesso para ele.";
+        var message = "Se o e-mail estiver cadastrado neste cliente, enviamos um código de acesso para ele.";
         if (NormalizePublicCode(body.PublicCode).Length == 0)
-            return Validation.BadRequest("Codigo publico obrigatorio.");
+            return Validation.BadRequest("Código público obrigatório.");
         if (Validation.Email(body.Email) is { } emailError)
             return Validation.BadRequest(emailError);
 
-        var client = await ResolveClientByCodeAsync(db, tenantContext, body.PublicCode, ct);
-        if (client is null)
-            return Results.Ok(new { message });
+        var (client, blocked) = await ResolveClientByCodeAsync(db, tenantContext, body.PublicCode, ct);
+        if (client is null || blocked is not null)
+            return Results.Ok(new { message }); // genérico também p/ tenant suspenso
 
         var emailNorm = NormalizeEmail(body.Email);
         var known = await db.ClientEmployees.AsNoTracking().AnyAsync(
@@ -327,6 +497,13 @@ public static class PublicAuthEndpoints
         if (!known)
             return Results.Ok(new { message });
 
+        // Cooldown por e-mail sem invalidar o token vigente.
+        var cooldownNow = DateTimeOffset.UtcNow;
+        var recent = await db.RequesterAccessTokens.AsNoTracking()
+            .Where(x => x.ClientId == client.Id && x.Email == emailNorm && x.ExpiresAt > cooldownNow)
+            .OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync(ct);
+        if (recent is not null && recent.CreatedAt > cooldownNow.AddMinutes(-2) && !env.IsDevelopment())
+            return Results.Ok(new { message });
         var rawToken = SecretTokens.NewToken();
         var now = DateTimeOffset.UtcNow;
         await db.RequesterAccessTokens
@@ -343,8 +520,8 @@ public static class PublicAuthEndpoints
         });
         await db.SaveChangesAsync(ct);
 
-        await email.SendAsync(emailNorm, "Seu codigo de acesso aos chamados - VisoHelp",
-            $"Use este codigo no portal para ver e responder seus chamados (vale 24 horas):\n\n{rawToken}\n\nSe nao foi voce, ignore este e-mail.", ct);
+        await email.SendAsync(emailNorm, "Seu código de acesso aos chamados - VisoHelp",
+            $"Use este código no portal para ver e responder seus chamados (vale 24 horas):\n\n{rawToken}\n\nSe não foi você, ignore este e-mail.", ct, tenantId: client.TenantId);
 
         if (env.IsDevelopment())
             return Results.Ok(new { message, devRequesterToken = rawToken });
@@ -366,22 +543,23 @@ public static class PublicAuthEndpoints
     }
 
     private static async Task<IResult> PublicRequesterProfileAsync(
-        string? code, string? agentKey, VisoHelpDbContext db, TenantContext tenantContext, CancellationToken ct)
+        string? code, HttpContext http, VisoHelpDbContext db, TenantContext tenantContext, CancellationToken ct)
     {
         if (NormalizePublicCode(code).Length == 0)
-            return Validation.BadRequest("Codigo obrigatorio.");
-        var key = agentKey?.Trim() ?? "";
-        if (key.Length == 0)
-            return Validation.BadRequest("AgentKey obrigatorio.");
+            return Validation.BadRequest("Código obrigatório.");
+        var (agentKey, _, credError) = PortalCredentials(http);
+        if (credError is not null) return credError;
+        if (string.IsNullOrWhiteSpace(agentKey))
+            return Validation.BadRequest("AgentKey obrigatório (header X-Agent-Key).");
 
-        var client = await ResolveClientByCodeAsync(db, tenantContext, code, ct);
+        var (client, blocked) = await ResolveClientByCodeAsync(db, tenantContext, code, ct);
+        if (blocked is not null) return blocked;
         if (client is null)
-            return Validation.BadRequest("Codigo invalido.");
+            return Validation.BadRequest("Código inválido.");
 
-        var device = await db.Devices.AsNoTracking()
-            .FirstOrDefaultAsync(d => d.AgentKey == key && d.ClientId == client.Id, ct);
-        if (device is null)
-            return Validation.BadRequest("Agente invalido ou nao pertence a este cliente.");
+        var device = await FindDeviceByAgentKeyAsync(db, agentKey, ct);
+        if (device is null || device.ClientId != client.Id)
+            return Validation.BadRequest("Agente inválido ou não pertence a este cliente.");
 
         var ticket = await db.Tickets.AsNoTracking()
             .Where(t => t.ClientId == client.Id && t.DeviceId == device.Id)
@@ -389,23 +567,23 @@ public static class PublicAuthEndpoints
             .FirstOrDefaultAsync(ct);
         if (ticket is null || string.IsNullOrWhiteSpace(ticket.RequesterEmail) ||
             string.IsNullOrWhiteSpace(ticket.RequesterName))
-            return Results.NotFound();
+            return Validation.NotFound("Sem perfil anterior neste dispositivo.");
 
+        // Só nome/e-mail p/ pré-preencher: telefone/setor/cargo não vazam em PC compartilhado.
         return Results.Ok(new PublicRequesterProfileDto(
-            ticket.RequesterName.Trim(), ticket.RequesterEmail.Trim(),
-            string.IsNullOrWhiteSpace(ticket.RequesterPhone) ? null : ticket.RequesterPhone.Trim(),
-            string.IsNullOrWhiteSpace(ticket.RequesterDepartment) ? null : ticket.RequesterDepartment.Trim(),
-            string.IsNullOrWhiteSpace(ticket.RequesterRole) ? null : ticket.RequesterRole.Trim()));
+            ticket.RequesterName.Trim(), ticket.RequesterEmail.Trim(), null, null, null));
     }
 
     private static async Task<IResult> PublicCreateTicketAsync(
-        PublicCreateTicketRequest body, VisoHelpDbContext db, TenantContext tenantContext,
+        PublicCreateTicketRequest body, HttpContext http, IConfiguration config, VisoHelpDbContext db, TenantContext tenantContext,
         TicketNotifications notifications, CancellationToken ct)
     {
         if (NormalizePublicCode(body.PublicCode).Length == 0)
-            return Validation.BadRequest("Codigo publico obrigatorio.");
+            return Validation.BadRequest("Código público obrigatório.");
+        if (!await CaptchaOkAsync(config, body.CaptchaToken, http, ct))
+            return Validation.BadRequest("Verificação anti-robô falhou. Tente novamente.");
         var error = Validation.First(
-            Validation.Required(body.Title, "Titulo", 200),
+            Validation.Required(body.Title, "Título", 200),
             Validation.Required(body.ClientMessage, "Mensagem", 4000),
             Validation.Required(body.RequesterName, "Nome do solicitante", 200),
             Validation.Email(body.RequesterEmail, "E-mail do solicitante"),
@@ -415,15 +593,27 @@ public static class PublicAuthEndpoints
         if (error is not null)
             return Validation.BadRequest(error);
 
-        var client = await ResolveClientByCodeAsync(db, tenantContext, body.PublicCode, ct);
+        var (client, blocked) = await ResolveClientByCodeAsync(db, tenantContext, body.PublicCode, ct);
+        if (blocked is not null) return blocked;
         if (client is null)
-            return Validation.BadRequest("Codigo invalido.");
+            return Validation.BadRequest("Código inválido.");
+
+        // Idempotência: retry com a mesma Idempotency-Key devolve o mesmo chamado.
+        var idempotencyKey = http.Request.Headers["Idempotency-Key"].ToString().Trim();
+        var idemScope = $"POST /public/tickets:{client.Id}";
+        if (idempotencyKey.Length > 0)
+        {
+            var existing = await db.IdempotencyRecords.AsNoTracking()
+                .FirstOrDefaultAsync(r => r.Scope == idemScope && r.Key == idempotencyKey, ct);
+            if (existing is not null)
+                return Results.Created($"/api/v1/public/tickets/{existing.ResourceId}", new { id = existing.ResourceId });
+        }
 
         Guid? deviceId = null;
         var agentKey = body.AgentKey?.Trim();
         if (!string.IsNullOrEmpty(agentKey))
         {
-            var dev = await db.Devices.AsNoTracking().FirstOrDefaultAsync(d => d.AgentKey == agentKey, ct);
+            var dev = await FindDeviceByAgentKeyAsync(db, agentKey, ct);
             if (dev != null && dev.ClientId == client.Id)
                 deviceId = dev.Id;
         }
@@ -449,11 +639,30 @@ public static class PublicAuthEndpoints
         };
         await SlaService.ApplyDeadlinesAsync(db, ticket, ct);
         db.Tickets.Add(ticket);
-        TicketAudit.Add(db, ticket, "created", ticket.RequesterName, null, "Chamado aberto pelo portal.");
-        await UpsertClientEmployeeFromPortalAsync(db, client, ticket, now, ct);
-        await db.SaveChangesAsync(ct);
-        await notifications.TicketCreatedAsync(ticket, ct);
-        return Results.Created($"/api/v1/tickets/{ticket.Id}", new { ticket.Id });
+        TicketAudit.Add(db, ticket, "created", ticket.RequesterName, null, "Chamado aberto pelo portal.", "portal");
+        var knownRequester = await EnsureClientEmployeeFromPortalAsync(db, client, ticket, now, ct);
+        if (idempotencyKey.Length > 0)
+            db.IdempotencyRecords.Add(new IdempotencyRecord
+            {
+                TenantId = client.TenantId, Scope = idemScope, Key = idempotencyKey,
+                RequestHash = SecretTokens.Hash(body.Title + body.RequesterEmail),
+                ResourceId = ticket.Id, CreatedAt = now
+            });
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException) when (idempotencyKey.Length > 0)
+        {
+            var existing = await db.IdempotencyRecords.AsNoTracking()
+                .FirstOrDefaultAsync(r => r.Scope == idemScope && r.Key == idempotencyKey, ct);
+            if (existing is not null)
+                return Results.Created($"/api/v1/public/tickets/{existing.ResourceId}", new { id = existing.ResourceId });
+            throw;
+        }
+        // E-mail p/ solicitante só se já conhecido ou via dispositivo: sem relay p/ endereço arbitrário.
+        await notifications.TicketCreatedAsync(ticket, ct, notifyRequester: knownRequester || deviceId is not null);
+        return Results.Created($"/api/v1/public/tickets/{ticket.Id}", new { ticket.Id });
     }
 
     /// <summary>
@@ -462,15 +671,17 @@ public static class PublicAuthEndpoints
     /// autoriza mais (era leitura de chamado alheio).
     /// </summary>
     private static async Task<IResult> PublicMyTicketsAsync(
-        string? code, string? agentKey, string? email, string? requesterToken,
-        int? page, int? pageSize,
+        string? code, int? page, int? pageSize, HttpContext http,
         VisoHelpDbContext db, TenantContext tenantContext, CancellationToken ct)
     {
         if (NormalizePublicCode(code).Length == 0)
-            return Validation.BadRequest("Codigo obrigatorio.");
-        var client = await ResolveClientByCodeAsync(db, tenantContext, code, ct);
+            return Validation.BadRequest("Código obrigatório.");
+        var (agentKey, requesterToken, credError) = PortalCredentials(http);
+        if (credError is not null) return credError;
+        var (client, blocked) = await ResolveClientByCodeAsync(db, tenantContext, code, ct);
+        if (blocked is not null) return blocked;
         if (client is null)
-            return Validation.BadRequest("Codigo invalido.");
+            return Validation.BadRequest("Código inválido.");
 
         var (device, requesterEmail, authError) = await ResolvePortalAuthAsync(
             db, client, agentKey, requesterToken, ct);
@@ -493,9 +704,9 @@ public static class PublicAuthEndpoints
             query = query.Where(t => t.RequesterEmail != null && t.RequesterEmail.ToLower() == requesterEmail);
         }
 
-        var projected = query.OrderByDescending(t => t.UpdatedAt)
+        var projected = query.OrderByDescending(t => t.UpdatedAt).ThenByDescending(t => t.Id)
             .Select(t => new PublicMyTicketItemDto(t.Id, t.Title, t.Status, t.CreatedAt, t.UpdatedAt));
-        return await Pagination.ResultAsync(projected, page, pageSize, ct);
+        return await Pagination.ResultAsync(projected, page, pageSize, http, ct);
     }
 
     private static async Task<(Device? Device, string? RequesterEmail, IResult? Error)> ResolvePortalAuthAsync(
@@ -505,19 +716,18 @@ public static class PublicAuthEndpoints
         var key = agentKey?.Trim() ?? "";
         if (key.Length > 0)
         {
-            device = await db.Devices.AsNoTracking()
-                .FirstOrDefaultAsync(d => d.AgentKey == key && d.ClientId == client.Id, ct);
-            if (device is null)
-                return (null, null, Validation.BadRequest("Agente invalido ou nao pertence a este cliente."));
+            device = await FindDeviceByAgentKeyAsync(db, key, ct);
+            if (device is null || device.ClientId != client.Id)
+                return (null, null, Validation.BadRequest("Agente inválido ou não pertence a este cliente."));
         }
 
         var requesterEmail = await ResolveRequesterTokenAsync(db, client, requesterToken, ct);
         if (!string.IsNullOrWhiteSpace(requesterToken) && requesterEmail is null && device is null)
-            return (null, null, Validation.BadRequest("Codigo de acesso invalido ou expirado. Peca um novo pelo e-mail."));
+            return (null, null, Validation.BadRequest("Código de acesso inválido ou expirado. Peça um novo pelo e-mail."));
 
         if (device is null && requesterEmail is null)
             return (null, null, Validation.BadRequest(
-                "Informe o codigo de acesso enviado ao seu e-mail ou abra pelo atalho VisoHelp (agente)."));
+                "Informe o código de acesso enviado ao seu e-mail ou abra pelo atalho VisoHelp (agente)."));
 
         return (device, requesterEmail, null);
     }
@@ -539,14 +749,17 @@ public static class PublicAuthEndpoints
     }
 
     private static async Task<IResult> PublicTicketDetailForClientAsync(
-        Guid id, string? code, string? agentKey, string? email, string? requesterToken,
+        Guid id, string? code, HttpContext http,
         VisoHelpDbContext db, TenantContext tenantContext, CancellationToken ct)
     {
         if (NormalizePublicCode(code).Length == 0)
-            return Validation.BadRequest("Codigo obrigatorio.");
-        var client = await ResolveClientByCodeAsync(db, tenantContext, code, ct);
+            return Validation.BadRequest("Código obrigatório.");
+        var (agentKey, requesterToken, credError) = PortalCredentials(http);
+        if (credError is not null) return credError;
+        var (client, blocked) = await ResolveClientByCodeAsync(db, tenantContext, code, ct);
+        if (blocked is not null) return blocked;
         if (client is null)
-            return Validation.BadRequest("Codigo invalido.");
+            return Validation.BadRequest("Código inválido.");
 
         var (device, requesterEmail, authError) = await ResolvePortalAuthAsync(db, client, agentKey, requesterToken, ct);
         if (authError is not null)
@@ -554,8 +767,11 @@ public static class PublicAuthEndpoints
 
         var ticket = await FindPortalTicketAsync(db, client, id, device, requesterEmail, tracking: false, ct);
         if (ticket is null)
-            return Results.NotFound();
+            return Validation.NotFound("Chamado não encontrado.");
 
+        var assigneeName = ticket.AssigneeAnalystId is { } aid
+            ? await db.Analysts.AsNoTracking().Where(a => a.Id == aid).Select(a => a.Name).FirstOrDefaultAsync(ct)
+            : null;
         var comments = await db.TicketComments.AsNoTracking()
             .Where(c => c.TicketId == id && !c.IsInternalOnly)
             .OrderBy(c => c.CreatedAt)
@@ -564,7 +780,8 @@ public static class PublicAuthEndpoints
 
         return Results.Ok(new PublicTicketDetailForClientDto(
             ticket.Id, ticket.Title, ticket.ClientProvidedDescription, ticket.Status,
-            ticket.Priority, ticket.RequesterName, ticket.CreatedAt, ticket.UpdatedAt, comments));
+            ticket.Priority, ticket.RequesterName, ticket.CreatedAt, ticket.UpdatedAt, comments,
+            ticket.SlaResolutionDueAt, assigneeName));
     }
 
     private static async Task<IResult> PublicTicketCommentFromClientAsync(
@@ -572,14 +789,15 @@ public static class PublicAuthEndpoints
         TenantContext tenantContext, TicketNotifications notifications, CancellationToken ct)
     {
         if (NormalizePublicCode(body.PublicCode).Length == 0)
-            return Validation.BadRequest("Codigo publico obrigatorio.");
+            return Validation.BadRequest("Código público obrigatório.");
         var error = Validation.Required(body.Body, "Mensagem", 4000);
         if (error is not null)
             return Validation.BadRequest(error);
 
-        var client = await ResolveClientByCodeAsync(db, tenantContext, body.PublicCode, ct);
+        var (client, blocked) = await ResolveClientByCodeAsync(db, tenantContext, body.PublicCode, ct);
+        if (blocked is not null) return blocked;
         if (client is null)
-            return Validation.BadRequest("Codigo invalido.");
+            return Validation.BadRequest("Código inválido.");
 
         var (device, requesterEmail, authError) = await ResolvePortalAuthAsync(
             db, client, body.AgentKey, body.RequesterToken, ct);
@@ -588,9 +806,9 @@ public static class PublicAuthEndpoints
 
         var ticket = await FindPortalTicketAsync(db, client, id, device, requesterEmail, tracking: true, ct);
         if (ticket is null)
-            return Results.NotFound();
+            return Validation.NotFound("Chamado não encontrado.");
         if (TicketStatuses.IsTerminal(ticket.Status))
-            return Validation.BadRequest("Este chamado esta encerrado e nao aceita mais mensagens.");
+            return Validation.BadRequest("Este chamado está encerrado e não aceita mais mensagens.");
 
         var now = DateTimeOffset.UtcNow;
         var author = string.IsNullOrWhiteSpace(ticket.RequesterName) ? "Cliente" : ticket.RequesterName.Trim();
@@ -606,27 +824,23 @@ public static class PublicAuthEndpoints
         };
         db.TicketComments.Add(comment);
         ticket.UpdatedAt = now;
-        TicketAudit.Add(db, ticket, "client_comment", author, null, "Cliente respondeu pelo portal.");
+        if (ticket.Status == "waiting")
+            ticket.Status = "in_progress"; // cliente respondeu: volta pra equipe
+        TicketAudit.Add(db, ticket, "client_comment", author, null, "Cliente respondeu pelo portal.", "portal");
         await db.SaveChangesAsync(ct);
         await notifications.TicketUpdatedAsync(ticket, "O cliente respondeu no chamado.", notifyRequester: false, ct);
         return Results.Created($"/api/v1/public/tickets/{id}", new { comment.Id });
     }
 
-    private static async Task UpsertClientEmployeeFromPortalAsync(
+    /// <summary>Portal nunca altera funcionário existente (sem autenticação); só cria se não existir. Devolve se já existia.</summary>
+    private static async Task<bool> EnsureClientEmployeeFromPortalAsync(
         VisoHelpDbContext db, Client client, Ticket ticket, DateTimeOffset now, CancellationToken ct)
     {
         var emailLower = NormalizeEmail(ticket.RequesterEmail);
-        var existing = await db.ClientEmployees.FirstOrDefaultAsync(e =>
+        var existing = await db.ClientEmployees.AsNoTracking().FirstOrDefaultAsync(e =>
             e.ClientId == client.Id && e.Email != null && e.Email.ToLower() == emailLower, ct);
         if (existing is not null)
-        {
-            existing.Name = ticket.RequesterName!.Trim();
-            existing.Phone = ticket.RequesterPhone;
-            existing.Department = ticket.RequesterDepartment;
-            existing.Role = ticket.RequesterRole;
-            existing.UpdatedAt = now;
-            return;
-        }
+            return true;
         db.ClientEmployees.Add(new ClientEmployee
         {
             TenantId = client.TenantId,
@@ -640,6 +854,7 @@ public static class PublicAuthEndpoints
             CreatedAt = now,
             UpdatedAt = now
         });
+        return false;
     }
 
     // ---------- Agente Windows ----------
@@ -648,26 +863,42 @@ public static class PublicAuthEndpoints
         AgentSyncRequest body, VisoHelpDbContext db, TenantContext tenantContext, CancellationToken ct)
     {
         var error = Validation.First(
-            Validation.Required(body.AgentKey, "AgentKey", 80),
+            Validation.Required(body.AgentKey, "AgentKey", 200),
             Validation.Required(body.Hostname, "Hostname", 150),
             Validation.Optional(body.Username, "Username", 120),
             Validation.Optional(body.OperatingSystem, "Sistema operacional", 120),
             Validation.Optional(body.IpAddress, "IP", 100),
             Validation.Optional(body.MacAddress, "MAC", 80),
             Validation.Optional(body.ClientName, "Nome do cliente", 200),
-            Validation.Optional(body.AntivirusSummary, "Antivirus", 200),
+            Validation.Optional(body.ClientPublicCode, "Código público do cliente", 20),
+            Validation.Optional(body.AntivirusSummary, "Antivírus", 200),
             Validation.Optional(body.CpuSummary, "CPU", 300),
             Validation.Optional(body.GpuSummary, "GPU", 500));
         if (error is not null)
             return Validation.BadRequest(error);
-
-        var key = body.AgentKey.Trim();
-        var now = DateTimeOffset.UtcNow;
+        // Ranges do inventário: valor absurdo é 400, não dado gravado.
+        if (body.TotalRamMb is < 0 or > 16_777_216)
+            return Validation.BadRequest("TotalRamMb fora do intervalo válido.");
+        if (body.TotalDiskGb is < 0 or > 1_000_000)
+            return Validation.BadRequest("TotalDiskGb fora do intervalo válido.");
+        if (body.CpuTempC is < -50 or > 150)
+            return Validation.BadRequest("CpuTempC fora do intervalo válido.");
+        if (body.LastOsBootAt is { } boot && boot > DateTimeOffset.UtcNow.AddDays(1))
+            return Validation.BadRequest("LastOsBootAt no futuro.");
+        if (!string.IsNullOrWhiteSpace(body.IpAddress) &&
+            !System.Net.IPAddress.TryParse(body.IpAddress.Trim(), out _))
+            return Validation.BadRequest("IP inválido.");
         var mac = string.IsNullOrWhiteSpace(body.MacAddress) ? "" : body.MacAddress.Trim();
         var macNorm = NormalizeMacForCompare(mac);
+        if (mac.Length > 0 && (macNorm.Length != 12 || !macNorm.All(Uri.IsHexDigit)))
+            return Validation.BadRequest("MAC inválido.");
+
+        var key = body.AgentKey.Trim();
+        var keyHash = SecretTokens.Hash(key);
+        var now = DateTimeOffset.UtcNow;
 
         tenantContext.BypassFilters();
-        var device = await db.Devices.FirstOrDefaultAsync(d => d.AgentKey == key, ct);
+        var device = await db.Devices.FirstOrDefaultAsync(d => d.AgentKeyHash == keyHash, ct);
 
         Client? linkedClient = null;
         var codeNormalized = NormalizePublicCode(body.ClientPublicCode);
@@ -676,39 +907,35 @@ public static class PublicAuthEndpoints
             linkedClient = await db.Clients.AsNoTracking()
                 .FirstOrDefaultAsync(c => c.PublicCode == codeNormalized, ct);
             if (linkedClient is null)
-                return Validation.BadRequest("Codigo publico do cliente invalido.");
+                return Validation.BadRequest("Código público do cliente inválido.");
         }
 
-        // Sync nunca move dispositivo de cliente/tenant: codigo de outro
-        // cliente com agentKey ja vinculada e conflito, nao transferencia.
+        // Sync nunca move dispositivo de cliente/tenant.
         if (device is not null && linkedClient is not null)
         {
             if (device.TenantId != linkedClient.TenantId ||
                 (device.ClientId.HasValue && device.ClientId.Value != linkedClient.Id))
                 return Validation.Conflict(
-                    "Este agente ja esta vinculado a outro cliente. Rotacione a chave ou desvincule pelo painel (Admin).");
+                    "Este agente já está vinculado a outro cliente. Rotacione a chave ou desvincule pelo painel (Admin).");
         }
 
-        if (device is null && linkedClient is not null && macNorm.Length >= 12)
-        {
-            var sameMac = await db.Devices.Where(d => d.ClientId == linkedClient.Id).ToListAsync(ct);
-            device = sameMac.FirstOrDefault(d => NormalizeMacForCompare(d.MacAddress) == macNorm);
-            if (device is not null && device.AgentKey != key)
-            {
-                // Mesmo hardware reinstalado: adota a nova chave (mesmo cliente/tenant).
-                device.AgentKey = key;
-            }
-        }
-
+        // SEM adoção por MAC: MAC é atributo de inventário, nunca credencial.
+        // Reinstalação = rotação de chave pelo Admin no painel.
         if (device is null)
         {
             if (linkedClient is null)
                 return Validation.BadRequest(
-                    "Informe o codigo publico do cliente no primeiro sync para vincular o dispositivo a empresa certa.");
+                    "Informe o código público do cliente no primeiro sync para vincular o dispositivo à empresa certa.");
+            if (!SecretTokens.IsStrongAgentKey(key))
+                return Validation.BadRequest(
+                    "AgentKey fraca: gere uma chave aleatória com pelo menos 32 caracteres.");
+            var tenant = await db.Tenants.AsNoTracking().FirstOrDefaultAsync(x => x.Id == linkedClient.TenantId, ct);
+            if (TenantAccess.BlockedResult(tenant, now) is { } blockedNew)
+                return blockedNew;
             tenantContext.SetTenant(linkedClient.TenantId);
             device = new Device
             {
-                AgentKey = key,
+                AgentKeyHash = keyHash,
                 TenantId = linkedClient.TenantId,
                 ClientId = linkedClient.Id,
                 ClientName = linkedClient.Name.Trim(),
@@ -719,20 +946,32 @@ public static class PublicAuthEndpoints
                 MacAddress = mac,
                 IsOnline = true,
                 LastSeenAt = now,
-                CreatedAt = now
+                CreatedAt = now,
+                UpdatedAt = now
             };
             ApplyInventory(device, body);
             db.Devices.Add(device);
         }
         else
         {
+            var tenant = await db.Tenants.AsNoTracking().FirstOrDefaultAsync(x => x.Id == device.TenantId, ct);
+            if (TenantAccess.BlockedResult(tenant, now) is { } blockedExisting)
+                return blockedExisting;
             tenantContext.SetTenant(device.TenantId);
             if (linkedClient is not null && device.ClientId is null)
             {
                 device.ClientId = linkedClient.Id;
                 device.ClientName = linkedClient.Name.Trim();
             }
-            else if (device.ClientId is null && !string.IsNullOrWhiteSpace(body.ClientName))
+            else if (device.ClientId is { } clientId)
+            {
+                // Nome acompanha renomeação do cliente.
+                var clientName = await db.Clients.AsNoTracking()
+                    .Where(c => c.Id == clientId).Select(c => c.Name).FirstOrDefaultAsync(ct);
+                if (!string.IsNullOrWhiteSpace(clientName))
+                    device.ClientName = clientName.Trim();
+            }
+            else if (!string.IsNullOrWhiteSpace(body.ClientName))
             {
                 device.ClientName = body.ClientName.Trim();
             }
@@ -743,10 +982,19 @@ public static class PublicAuthEndpoints
             if (!string.IsNullOrWhiteSpace(mac)) device.MacAddress = mac;
             device.IsOnline = true;
             device.LastSeenAt = now;
+            device.UpdatedAt = now;
             ApplyInventory(device, body);
         }
 
-        await db.SaveChangesAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException)
+        {
+            // Primeiro sync simultâneo com a mesma chave: conflito, não 500.
+            return Validation.Conflict("Dispositivo já registrado com esta chave. Tente sincronizar novamente.");
+        }
         return Results.Ok(new { device.Id, syncedAt = now });
     }
 
@@ -754,9 +1002,13 @@ public static class PublicAuthEndpoints
     {
         if (body.TotalRamMb.HasValue) device.TotalRamMb = body.TotalRamMb;
         if (body.TotalDiskGb.HasValue) device.TotalDiskGb = body.TotalDiskGb;
-        if (!string.IsNullOrWhiteSpace(body.AntivirusSummary)) device.AntivirusSummary = body.AntivirusSummary.Trim();
-        if (!string.IsNullOrWhiteSpace(body.CpuSummary)) device.CpuSummary = body.CpuSummary.Trim();
-        if (!string.IsNullOrWhiteSpace(body.GpuSummary)) device.GpuSummary = body.GpuSummary.Trim();
+        // Campo presente (mesmo vazio) limpa: antivírus removido não fica fantasma.
+        if (body.AntivirusSummary is not null)
+            device.AntivirusSummary = string.IsNullOrWhiteSpace(body.AntivirusSummary) ? null : body.AntivirusSummary.Trim();
+        if (body.CpuSummary is not null)
+            device.CpuSummary = string.IsNullOrWhiteSpace(body.CpuSummary) ? null : body.CpuSummary.Trim();
+        if (body.GpuSummary is not null)
+            device.GpuSummary = string.IsNullOrWhiteSpace(body.GpuSummary) ? null : body.GpuSummary.Trim();
         if (body.LastOsBootAt.HasValue) device.LastOsBootAt = body.LastOsBootAt;
         if (body.CpuTempC.HasValue) device.CpuTempC = body.CpuTempC;
     }

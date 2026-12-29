@@ -22,13 +22,25 @@ public static class MasterAnalystBootstrap
 
         if (string.IsNullOrEmpty(emailNorm) || string.IsNullOrEmpty(password))
         {
-            logger.LogInformation("MasterAnalyst nao configurado (email/senha vazios); seed ignorado.");
+            logger.LogInformation("MasterAnalyst não configurado (e-mail/senha vazios); seed ignorado.");
+            return;
+        }
+        if (password.Length < 10)
+        {
+            logger.LogError("MasterAnalyst: senha com menos de 10 caracteres; seed ignorado.");
             return;
         }
 
+        // Master só existe no tenant default: e-mail igual em outro tenant
+        // (signup aberto) nunca é promovido nem vinculado aqui.
+        var foreign = await db.Analysts.AsNoTracking()
+            .AnyAsync(a => a.TenantId != Tenant.DefaultId && a.Email.ToLower() == emailNorm, ct);
+        if (foreign)
+            logger.LogWarning("MasterAnalyst: e-mail também existe em outro tenant; ignorando esse registro (master só no tenant default).");
+
         var analyst = await db.Analysts
             .Include(a => a.AnalystTeams)
-            .FirstOrDefaultAsync(a => a.Email.ToLower() == emailNorm, ct);
+            .FirstOrDefaultAsync(a => a.TenantId == Tenant.DefaultId && a.Email.ToLower() == emailNorm, ct);
 
         var now = DateTimeOffset.UtcNow;
         var hash = BCrypt.Net.BCrypt.HashPassword(password);
@@ -42,7 +54,7 @@ public static class MasterAnalystBootstrap
                 Email = string.IsNullOrEmpty(emailRaw) ? emailNorm : emailRaw,
                 Phone = null,
                 PasswordHash = hash,
-                MustChangePassword = false,
+                MustChangePassword = true,
                 IsMaster = true,
                 Role = AnalystRoles.Admin,
                 CreatedAt = now,
@@ -70,8 +82,10 @@ public static class MasterAnalystBootstrap
             if (section.GetValue<bool>("ForcePasswordReset"))
             {
                 analyst.PasswordHash = hash;
+                analyst.MustChangePassword = true;
+                analyst.TokenVersion++;
                 changed = true;
-                logger.LogWarning("MasterAnalyst: senha redefinida por ForcePasswordReset.");
+                logger.LogWarning("MasterAnalyst: senha redefinida por ForcePasswordReset. Volte ForcePasswordReset=false após o restart.");
             }
 
             if (changed)
@@ -96,10 +110,10 @@ public static class MasterAnalystBootstrap
         }
 
         analyst = await db.Analysts.Include(a => a.AnalystTeams)
-            .FirstAsync(a => a.Email.ToLower() == emailNorm, ct);
+            .FirstAsync(a => a.TenantId == Tenant.DefaultId && a.Email.ToLower() == emailNorm, ct);
         if (analyst.AnalystTeams.All(x => x.TeamId != team.Id))
         {
-            db.AnalystTeams.Add(new AnalystTeam { TenantId = analyst.TenantId, AnalystId = analyst.Id, TeamId = team.Id });
+            db.AnalystTeams.Add(new AnalystTeam { TenantId = Tenant.DefaultId, AnalystId = analyst.Id, TeamId = team.Id });
             await db.SaveChangesAsync(ct);
             logger.LogInformation("Master vinculado ao grupo {Team}", teamName);
         }

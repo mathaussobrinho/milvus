@@ -27,4 +27,12 @@ public static class SecretTokens
 
     public static string Mask(string? value) =>
         string.IsNullOrWhiteSpace(value) || value.Length <= 4 ? "****" : "****" + value[^4..];
+
+    /// <summary>Chave do agente gerada no servidor (rotação): 32 bytes aleatórios.</summary>
+    public static string NewAgentKey() => "vh_agent_" + NewToken(32);
+
+    /// <summary>Chave nova de agente exige entropia mínima (chaves legadas já vinculadas seguem valendo).</summary>
+    public static bool IsStrongAgentKey(string? key) =>
+        key is { Length: >= 32 } && key.Trim().Length >= 32 &&
+        key.Distinct().Count() >= 8;
 }

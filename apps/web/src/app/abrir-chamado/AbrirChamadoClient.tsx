@@ -16,6 +16,7 @@ import {
   isRequesterTokenError,
   loadRequesterAccess,
   portalAuthParams,
+  portalAuthHeaders,
   readApiError,
   requestRequesterAccess,
   saveRequesterAccess,
@@ -441,12 +442,12 @@ export function AbrirChamadoClient() {
       setMyTicketsLoading(true);
       if (page === 1) setMyTicketsError(null);
       try {
-        const params = portalAuthParams(code, auth);
+        const params = portalAuthParams(code);
         params.set("page", String(page));
         params.set("pageSize", "20");
         const res = await fetch(
           `${getApiBase()}/api/v1/public/my-tickets?${params.toString()}`,
-          { method: "GET", cache: "no-store" },
+          { method: "GET", cache: "no-store", headers: portalAuthHeaders(auth) },
         );
         if (!res.ok) {
           const err = await readApiError(
@@ -490,10 +491,14 @@ export function AbrirChamadoClient() {
       setDetailLoading(true);
       setDetail(null);
       try {
-        const params = portalAuthParams(code, portalAuth);
+        const params = portalAuthParams(code);
         const res = await fetch(
           `${getApiBase()}/api/v1/public/tickets/${ticketId}?${params.toString()}`,
-          { method: "GET", cache: "no-store" },
+          {
+            method: "GET",
+            cache: "no-store",
+            headers: portalAuthHeaders(portalAuth),
+          },
         );
         if (res.status === 404) {
           showToast({ title: "Chamado não encontrado.", variant: "error" });

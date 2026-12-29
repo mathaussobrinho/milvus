@@ -12,6 +12,13 @@ using VisoHelp.Api.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 
+builder.WebHost.ConfigureKestrel(options =>
+{
+    options.AddServerHeader = false;
+    // Corpo máximo 2 MB (avatar em data URL é o maior payload legítimo).
+    options.Limits.MaxRequestBodySize = 2 * 1024 * 1024;
+});
+
 builder.Services.ConfigureHttpJsonOptions(o =>
 {
     o.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
@@ -23,30 +30,27 @@ builder.Services.AddSwaggerGen();
 
 builder.Services.AddCors(options =>
 {
-    options.AddPolicy("local-dev", policy =>
+    options.AddPolicy("visohelp", policy =>
     {
-        var configured = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>();
-        var origins = (configured is { Length: > 0 }
-                ? configured
-                : new[]
-                {
-                    "http://localhost:3000",
-                    "http://127.0.0.1:3000",
-                    "http://localhost:5173",
-                    "http://127.0.0.1:5173",
-                    "http://localhost:8081",
-                    "https://app.dizparo.com.br"
-                })
+        var configured = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
+        var origins = configured
             .Select(static o => o.Trim())
             .Where(static o => o.Length > 0)
+            .Concat(builder.Environment.IsDevelopment()
+                ? new[]
+                {
+                    "http://localhost:3000", "http://127.0.0.1:3000",
+                    "http://localhost:5173", "http://127.0.0.1:5173",
+                    "http://localhost:8081"
+                }
+                : Array.Empty<string>())
             .Distinct(StringComparer.Ordinal)
             .ToArray();
-
-        if (origins.Length == 0)
-            origins = new[] { "https://app.dizparo.com.br" };
-
+        // Sem origem configurada em produção: nenhuma origem cross-site liberada
+        // (front same-origin via proxy continua funcionando).
+        if (origins.Length > 0)
+            policy.WithOrigins(origins);
         policy
-            .WithOrigins(origins)
             .AllowAnyHeader()
             .AllowAnyMethod()
             .SetPreflightMaxAge(TimeSpan.FromHours(1));
@@ -58,11 +62,12 @@ builder.Services.AddCors(options =>
 var connectionString = builder.Configuration.GetConnectionString("Postgres");
 if (string.IsNullOrWhiteSpace(connectionString))
     throw new InvalidOperationException(
-        "ConnectionStrings:Postgres nao configurada. Defina via ambiente " +
+        "ConnectionStrings:Postgres não configurada. Defina via ambiente " +
         "(ConnectionStrings__Postgres) ou `dotnet user-secrets` em Development.");
 
 builder.Services.AddScoped<TenantContext>();
-builder.Services.AddScoped<IEmailSender, SmtpEmailSender>();
+builder.Services.AddScoped<IEmailSender, OutboxEmailSender>();
+builder.Services.AddHostedService<EmailOutboxWorker>();
 builder.Services.AddScoped<TicketNotifications>();
 builder.Services.AddHostedService<SlaAlertWorker>();
 builder.Services.AddDbContext<VisoHelpDbContext>(options =>
@@ -79,15 +84,15 @@ var jwtSection = builder.Configuration.GetSection("Jwt");
 var jwtKey = jwtSection["Key"] ?? "";
 if (jwtKey.Length < 32)
     throw new InvalidOperationException(
-        "Jwt:Key nao configurada ou com menos de 32 caracteres. Defina via ambiente " +
+        "Jwt:Key não configurada ou com menos de 32 caracteres. Defina via ambiente " +
         "(Jwt__Key) ou `dotnet user-secrets` em Development.");
-// JWT de analista ou chave de servico (Bearer vh_live_...), conforme o token.
+// JWT de analista ou chave de serviço (Bearer vh_live_...), conforme o token.
 builder.Services.AddAuthentication(options =>
     {
         options.DefaultScheme = "JwtOrServiceKey";
         options.DefaultChallengeScheme = "JwtOrServiceKey";
     })
-    .AddPolicyScheme("JwtOrServiceKey", "JWT ou chave de servico", options =>
+    .AddPolicyScheme("JwtOrServiceKey", "JWT ou chave de serviço", options =>
     {
         options.ForwardDefaultSelector = ctx =>
         {
@@ -107,8 +112,8 @@ builder.Services.AddAuthentication(options =>
             ValidateAudience = true,
             ValidateLifetime = true,
             ValidateIssuerSigningKey = true,
-            ValidIssuer = jwtSection["Issuer"],
-            ValidAudience = jwtSection["Audience"],
+            ValidIssuer = jwtSection["Issuer"] ?? "VisoHelp",
+            ValidAudience = jwtSection["Audience"] ?? "VisoHelp.Web",
             IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey)),
             ClockSkew = TimeSpan.FromMinutes(2)
         };
@@ -144,10 +149,11 @@ builder.Services.AddRateLimiter(options =>
             Window = TimeSpan.FromMinutes(1),
             QueueLimit = 0
         }));
-    // API autenticada (JWT ou chave de servico): limite por credencial/IP.
+    // API autenticada: partição por identidade autenticada (trocar header não troca o balde);
+    // sem autenticação, por IP.
     options.AddPolicy("api", ctx => RateLimitPartition.GetFixedWindowLimiter(
-        ctx.Request.Headers.Authorization.ToString() is { Length: > 0 } auth
-            ? SecretTokens.Hash(auth)
+        ctx.User.Identity?.IsAuthenticated == true
+            ? $"user:{ctx.User.FindFirst("tenant_id")?.Value}:{ctx.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value}"
             : ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions
         {
@@ -173,28 +179,94 @@ if (app.Environment.IsDevelopment())
     app.UseSwaggerUI();
 }
 
-// CORS deve ficar depois de UseRouting e antes de Auth (preflight OPTIONS com DELETE + Authorization).
+// Erro não tratado: JSON genérico + correlation id (nunca 500 sem corpo).
+app.UseExceptionHandler(errorApp => errorApp.Run(async context =>
+{
+    var correlationId = context.Items["CorrelationId"]?.ToString() ?? Guid.NewGuid().ToString("N");
+    var feature = context.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>();
+    var logger = context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Unhandled");
+    if (feature?.Error is not null)
+        logger.LogError(feature.Error, "Erro não tratado {CorrelationId} {Method} {Path}",
+            correlationId, context.Request.Method, context.Request.Path);
+    context.Response.StatusCode = feature?.Error switch
+    {
+        Microsoft.EntityFrameworkCore.DbUpdateConcurrencyException => StatusCodes.Status409Conflict,
+        Microsoft.EntityFrameworkCore.DbUpdateException => StatusCodes.Status409Conflict,
+        _ => StatusCodes.Status500InternalServerError
+    };
+    await context.Response.WriteAsJsonAsync(new
+    {
+        error = context.Response.StatusCode == StatusCodes.Status409Conflict
+            ? "Conflito de concorrência/duplicidade. Recarregue e tente novamente."
+            : "Erro interno. Tente novamente em instantes.",
+        code = context.Response.StatusCode == StatusCodes.Status409Conflict ? "conflict" : "internal_error",
+        correlationId
+    });
+}));
+
+// Headers de segurança + correlation id em toda resposta da API.
+app.Use(async (context, next) =>
+{
+    var correlationId = Guid.NewGuid().ToString("N");
+    context.Items["CorrelationId"] = correlationId;
+    context.Response.OnStarting(() =>
+    {
+        var headers = context.Response.Headers;
+        headers["X-Correlation-Id"] = correlationId;
+        headers["X-Content-Type-Options"] = "nosniff";
+        headers["X-Frame-Options"] = "DENY";
+        headers["Referrer-Policy"] = "no-referrer";
+        headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()";
+        if (context.Request.Path.StartsWithSegments("/api"))
+            headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'";
+        if (!app.Environment.IsDevelopment())
+            headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains";
+        return Task.CompletedTask;
+    });
+    await next();
+});
+
 app.UseRouting();
-app.UseCors("local-dev");
+app.UseCors("visohelp");
 if (!app.Environment.IsDevelopment())
 {
     app.UseHttpsRedirection();
 }
 
-// Atras de proxy confiavel (TRUST_PROXY=true), usa X-Forwarded-For no rate limit.
+// Atrás de proxy confiável (TrustProxy=true): X-Forwarded-For p/ rate limit.
+// Sem TrustProxy:KnownNetworks, confia em qualquer proxy (só ligue atrás do
+// nginx com a porta da API fechada/localhost). Com redes configuradas
+// (ex.: 172.16.0.0/12 da rede Docker), só elas são confiáveis.
 if (string.Equals(app.Configuration["TrustProxy"], "true", StringComparison.OrdinalIgnoreCase))
 {
-    app.UseForwardedHeaders(new Microsoft.AspNetCore.Builder.ForwardedHeadersOptions
+    var forwarded = new Microsoft.AspNetCore.Builder.ForwardedHeadersOptions
     {
         ForwardedHeaders = Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedFor |
                            Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedProto
-    });
+    };
+    var knownNetworks = app.Configuration.GetSection("TrustProxy:KnownNetworks").Get<string[]>() ?? [];
+    if (knownNetworks.Length == 0)
+    {
+        forwarded.KnownProxies.Clear();
+        forwarded.KnownNetworks.Clear();
+    }
+    else
+    {
+        foreach (var cidr in knownNetworks)
+        {
+            var parts = cidr.Split('/');
+            if (parts.Length == 2 && System.Net.IPAddress.TryParse(parts[0], out var ip) &&
+                int.TryParse(parts[1], out var prefix))
+                forwarded.KnownNetworks.Add(new Microsoft.AspNetCore.HttpOverrides.IPNetwork(ip, prefix));
+        }
+    }
+    app.UseForwardedHeaders(forwarded);
 }
 
-app.UseRateLimiter();
 app.UseAuthentication();
+app.UseRateLimiter();
+app.UseMiddleware<TenantMiddleware>(); // antes da autorização: papel vem do banco
 app.UseAuthorization();
-app.UseMiddleware<TenantMiddleware>();
 
 app.MapGet("/api/health", () => Results.Ok(new
 {
@@ -202,8 +274,27 @@ app.MapGet("/api/health", () => Results.Ok(new
     app = "VisoHelp.Api",
     timestamp = DateTimeOffset.UtcNow
 }));
+app.MapGet("/api/health/ready", async (VisoHelpDbContext db, CancellationToken ct) =>
+{
+    try
+    {
+        var canConnect = await db.Database.CanConnectAsync(ct);
+        return canConnect
+            ? Results.Ok(new { status = "ready", database = "ok" })
+            : Results.Json(new { status = "not_ready", database = "unreachable" },
+                statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
+    catch
+    {
+        return Results.Json(new { status = "not_ready", database = "unreachable" },
+            statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
+});
 
 app.MapV1Endpoints();
+app.MapFallback("/api/{*path}", () =>
+    Results.Json(new { error = "Rota não encontrada.", code = "not_found" },
+        statusCode: StatusCodes.Status404NotFound));
 
 using (var scope = app.Services.CreateScope())
 {
@@ -218,13 +309,29 @@ using (var scope = app.Services.CreateScope())
         await db.Database.MigrateAsync();
 
     await MasterAnalystBootstrap.EnsureMasterAnalystAsync(db, app.Configuration, bootLogger);
-    await ClientPublicCodeHelper.BackfillMissingCodesAsync(db);
+    await ClientPublicCodeHelper.BackfillMissingCodesAsync(db, bootLogger);
 
-    if (app.Environment.IsDevelopment() && !await db.Devices.AnyAsync())
+    // Backfill de prazos SLA de chamados abertos legados (sem prazo = sem alerta).
+    var legacyTickets = await db.Tickets
+        .Where(x => x.Status != "resolved" && x.Status != "closed" &&
+                    (x.SlaFirstResponseDueAt == null || x.SlaResolutionDueAt == null))
+        .OrderBy(x => x.CreatedAt).Take(1000).ToListAsync();
+    foreach (var legacy in legacyTickets)
+        await SlaService.ApplyDeadlinesAsync(db, legacy);
+    if (legacyTickets.Count > 0)
+    {
+        await db.SaveChangesAsync();
+        bootLogger.LogInformation("Backfill de prazos SLA em {Count} chamado(s) legado(s).", legacyTickets.Count);
+    }
+
+    // Seed demo só com flag explícita (nunca por ser Development exposto).
+    if (app.Environment.IsDevelopment() &&
+        string.Equals(app.Configuration["SeedDemo"], "true", StringComparison.OrdinalIgnoreCase) &&
+        !await db.Devices.AnyAsync())
     {
         var demoDevice = new Device
         {
-            AgentKey = "demo-seed-device",
+            AgentKeyHash = SecretTokens.Hash("demo-seed-device-chave-local-apenas"),
             TenantId = "default",
             ClientName = "Cliente Demo",
             Hostname = "DEMO-WIN-01",
@@ -242,7 +349,7 @@ using (var scope = app.Services.CreateScope())
             new Ticket
             {
                 TenantId = "default",
-                Title = "Impressora offline na recepcao",
+                Title = "Impressora offline na recepção",
                 Status = "open",
                 Priority = "high",
                 CreatedAt = DateTimeOffset.UtcNow,

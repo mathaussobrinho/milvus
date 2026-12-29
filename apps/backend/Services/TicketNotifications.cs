@@ -4,45 +4,74 @@ using VisoHelp.Api.Domain;
 
 namespace VisoHelp.Api.Services;
 
-/// <summary>
-/// Notificacoes por e-mail do chamado. Sem SMTP configurado vira no-op
-/// (ver SmtpEmailSender) e nunca quebra o fluxo.
-/// </summary>
+/// <summary>Notificações por e-mail do chamado (via outbox; nunca quebra o fluxo).</summary>
 public class TicketNotifications(VisoHelpDbContext db, IEmailSender email)
 {
     private string AppUrl => Environment.GetEnvironmentVariable("APP_PUBLIC_URL")?.TrimEnd('/') ?? "";
 
-    public async Task TicketCreatedAsync(Ticket ticket, CancellationToken ct = default)
+    public static string StatusPt(string status) => status switch
     {
-        if (!string.IsNullOrWhiteSpace(ticket.RequesterEmail))
+        "open" => "aberto",
+        "in_progress" => "em atendimento",
+        "waiting" => "aguardando retorno",
+        "resolved" => "resolvido",
+        "closed" => "fechado",
+        _ => status
+    };
+
+    public static string PriorityPt(string priority) => priority switch
+    {
+        "low" => "baixa", "medium" => "média", "high" => "alta", "critical" => "crítica",
+        _ => priority
+    };
+
+    /// <param name="notifyRequester">
+    /// false quando o solicitante não foi verificado (portal com e-mail digitado):
+    /// evita usar o SMTP como relay de spam para endereço arbitrário.
+    /// </param>
+    public async Task TicketCreatedAsync(Ticket ticket, CancellationToken ct = default, bool notifyRequester = true)
+    {
+        if (notifyRequester && !string.IsNullOrWhiteSpace(ticket.RequesterEmail))
         {
+            var dueText = "";
+            if (ticket.SlaResolutionDueAt is { } due)
+            {
+                var tenant = await db.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Id == ticket.TenantId, ct);
+                var local = TimeZoneInfo.ConvertTime(due, SlaService.ResolveTimeZone(tenant?.TimeZoneId));
+                dueText = $"\nPrazo de resolução (SLA): {local:dd/MM/yyyy HH:mm}.";
+            }
             await email.SendAsync(ticket.RequesterEmail,
                 $"Chamado aberto: {ticket.Title}",
-                $"Ola{FirstName(ticket.RequesterName)},\n\nSeu chamado \"{ticket.Title}\" foi aberto e nossa equipe ja foi avisada." +
-                (ticket.SlaResolutionDueAt is { } due ? $"\nPrazo de resolucao (SLA): {due:dd/MM/yyyy HH:mm} (UTC)." : "") +
-                PortalHint(), ct);
+                $"Olá{FirstName(ticket.RequesterName)},\n\nSeu chamado \"{ticket.Title}\" foi aberto e nossa equipe já foi avisada." +
+                dueText + PortalHint(), ct,
+                dedupeKey: $"ticket-created-requester:{ticket.Id}", tenantId: ticket.TenantId);
         }
         foreach (var to in await TeamRecipientsAsync(ticket, ct))
         {
             await email.SendAsync(to,
                 $"Novo chamado: {ticket.Title}",
-                $"Um novo chamado foi aberto: \"{ticket.Title}\" (prioridade {ticket.Priority})." +
-                (string.IsNullOrWhiteSpace(ticket.RequesterName) ? "" : $"\nSolicitante: {ticket.RequesterName} <{ticket.RequesterEmail}>."), ct);
+                $"Um novo chamado foi aberto: \"{ticket.Title}\" (prioridade {PriorityPt(ticket.Priority)})." +
+                (string.IsNullOrWhiteSpace(ticket.RequesterName) ? "" : $"\nSolicitante: {ticket.RequesterName} <{ticket.RequesterEmail}>."), ct,
+                dedupeKey: $"ticket-created-team:{ticket.Id}:{to.ToLowerInvariant()}", tenantId: ticket.TenantId);
         }
     }
 
     public async Task TicketUpdatedAsync(Ticket ticket, string what, bool notifyRequester, CancellationToken ct = default)
     {
+        var stamp = ticket.UpdatedAt.UtcTicks;
         if (notifyRequester && !string.IsNullOrWhiteSpace(ticket.RequesterEmail))
         {
             await email.SendAsync(ticket.RequesterEmail,
-                $"Atualizacao do chamado: {ticket.Title}",
-                $"Ola{FirstName(ticket.RequesterName)},\n\n{what}\nChamado: \"{ticket.Title}\" (status {ticket.Status})." + PortalHint(), ct);
+                $"Atualização do chamado: {ticket.Title}",
+                $"Olá{FirstName(ticket.RequesterName)},\n\n{what}\nChamado: \"{ticket.Title}\" (status {StatusPt(ticket.Status)})." + PortalHint(), ct,
+                dedupeKey: $"ticket-updated-requester:{ticket.Id}:{stamp}", tenantId: ticket.TenantId);
         }
         else if (!notifyRequester)
         {
             foreach (var to in await TeamRecipientsAsync(ticket, ct))
-                await email.SendAsync(to, $"Chamado atualizado: {ticket.Title}", $"{what}\nChamado: \"{ticket.Title}\".", ct);
+                await email.SendAsync(to, $"Chamado atualizado: {ticket.Title}",
+                    $"{what}\nChamado: \"{ticket.Title}\".", ct,
+                    dedupeKey: $"ticket-updated-team:{ticket.Id}:{stamp}:{to.ToLowerInvariant()}", tenantId: ticket.TenantId);
         }
     }
 
@@ -52,17 +81,27 @@ public class TicketNotifications(VisoHelpDbContext db, IEmailSender email)
             return;
         await email.SendAsync(ticket.RequesterEmail,
             $"Chamado encerrado: {ticket.Title}",
-            $"Ola{FirstName(ticket.RequesterName)},\n\nSeu chamado \"{ticket.Title}\" foi {ticket.Status}. Obrigado pelo contato." + PortalHint(), ct);
+            $"Olá{FirstName(ticket.RequesterName)},\n\nSeu chamado \"{ticket.Title}\" foi {StatusPt(ticket.Status)}. Obrigado pelo contato." + PortalHint(), ct,
+            dedupeKey: $"ticket-closed:{ticket.Id}:{ticket.ResolvedAt?.UtcTicks}", tenantId: ticket.TenantId);
     }
 
-    public async Task SlaBreachAsync(Ticket ticket, string kind, CancellationToken ct = default)
+    /// <summary>Devolve true só se o alerta foi enfileirado (ou já estava) p/ algum destinatário.</summary>
+    public async Task<bool> SlaBreachAsync(Ticket ticket, string kind, CancellationToken ct = default)
     {
-        foreach (var to in await TeamRecipientsAsync(ticket, ct))
+        var recipients = await TeamRecipientsAsync(ticket, ct);
+        if (recipients.Count == 0)
+            return false;
+        var due = kind.Contains("primeira") ? ticket.SlaFirstResponseDueAt : ticket.SlaResolutionDueAt;
+        var queued = false;
+        foreach (var to in recipients)
         {
-            await email.SendAsync(to,
+            queued |= await email.SendAsync(to,
                 $"SLA estourado ({kind}): {ticket.Title}",
-                $"O chamado \"{ticket.Title}\" estourou o SLA de {kind}. Prioridade {ticket.Priority}, status {ticket.Status}.", ct);
+                $"O chamado \"{ticket.Title}\" estourou o SLA de {kind}. Prioridade {PriorityPt(ticket.Priority)}, status {StatusPt(ticket.Status)}.", ct,
+                dedupeKey: $"sla-breach:{ticket.Id}:{kind}:{due?.UtcTicks}:{to.ToLowerInvariant()}",
+                tenantId: ticket.TenantId);
         }
+        return queued;
     }
 
     private async Task<List<string>> TeamRecipientsAsync(Ticket ticket, CancellationToken ct)

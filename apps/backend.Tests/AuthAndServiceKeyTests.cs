@@ -76,6 +76,13 @@ public class AuthAndServiceKeyTests(VisoHelpFactory factory) : IClassFixture<Vis
         var change = await analyst.PostAsJsonAsync("/api/v1/account/change-password",
             new { currentPassword = "temporaria-123", newPassword = "minha-senha-nova-1" });
         change.EnsureSuccessStatusCode();
+        // Troca de senha revoga a sessão antiga: precisa logar de novo.
+        Assert.Equal(HttpStatusCode.Unauthorized, (await analyst.GetAsync("/api/v1/tickets")).StatusCode);
+        var relogin = await anon.PostAsJsonAsync("/api/v1/auth/login",
+            new { email = "novo@senha.test", password = "minha-senha-nova-1" });
+        relogin.EnsureSuccessStatusCode();
+        var newToken = (await TestClient.ReadJsonAsync(relogin)).GetProperty("accessToken").GetString();
+        analyst.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", newToken);
         (await analyst.GetAsync("/api/v1/tickets")).EnsureSuccessStatusCode();
 
         // Analista comum nao exclui nem gerencia analistas (RBAC).

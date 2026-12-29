@@ -7,8 +7,8 @@ import { getApiBase } from "./api-base";
  *   -> 200 { message } sempre genérico (não revela se o e-mail existe);
  *      o código (token, vale 24h) vai para o e-mail do solicitante.
  *      Em Development a resposta traz devRequesterToken p/ teste local.
- * GET  /api/v1/public/my-tickets?code=&agentKey=&requesterToken=&page=&pageSize=
- * GET  /api/v1/public/tickets/{id}?code=&agentKey=&requesterToken=
+ * GET  /api/v1/public/my-tickets?code=&page=&pageSize=   (headers X-Agent-Key / X-Requester-Token)
+ * GET  /api/v1/public/tickets/{id}?code=                  (headers X-Agent-Key / X-Requester-Token)
  * POST /api/v1/public/tickets/{id}/comments
  *      { publicCode, body, agentKey, requesterToken }
  *
@@ -150,18 +150,18 @@ export async function requestRequesterAccess(
   };
 }
 
-/** Query de autorização do portal: agentKey e/ou código do solicitante. */
-export function portalAuthParams(
-  publicCode: string,
-  auth: PortalAuth,
-): URLSearchParams {
-  const params = new URLSearchParams({
-    code: publicCode.trim().toUpperCase(),
-  });
-  if (auth.agentKey.trim()) params.set("agentKey", auth.agentKey.trim());
+/** Query do portal: só o código público (credencial vai em header, não na URL). */
+export function portalAuthParams(publicCode: string): URLSearchParams {
+  return new URLSearchParams({ code: publicCode.trim().toUpperCase() });
+}
+
+/** Headers de autorização do portal: agentKey e/ou código do solicitante. */
+export function portalAuthHeaders(auth: PortalAuth): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (auth.agentKey.trim()) headers["X-Agent-Key"] = auth.agentKey.trim();
   if (auth.requesterToken?.trim())
-    params.set("requesterToken", auth.requesterToken.trim());
-  return params;
+    headers["X-Requester-Token"] = auth.requesterToken.trim();
+  return headers;
 }
 
 /** O backend devolve esse erro quando o código venceu ou não confere. */

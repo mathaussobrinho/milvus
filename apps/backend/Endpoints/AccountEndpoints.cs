@@ -64,7 +64,7 @@ public static class AccountEndpoints
             return TypedResults.Unauthorized();
 
         var fieldError = Validation.First(
-            Validation.Optional(body.Name, "Nome", 200),
+            Validation.PresentNotEmpty(body.Name, "Nome", 200),
             Validation.Optional(body.Phone, "Telefone", 50));
         if (fieldError is not null)
             return TypedResults.BadRequest((object)new { error = fieldError });
@@ -82,8 +82,8 @@ public static class AccountEndpoints
             {
                 if (raw.Length > MaxAvatarChars)
                     return TypedResults.BadRequest((object)new { error = "Imagem muito grande. Use uma foto menor." });
-                if (!raw.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase))
-                    return TypedResults.BadRequest((object)new { error = "Formato de imagem invalido (use data URL de imagem)." });
+                if (!IsValidAvatarDataUrl(raw))
+                    return TypedResults.BadRequest((object)new { error = "Formato de imagem inválido (use PNG, JPEG ou WebP em data URL)." });
                 analyst.AvatarDataUrl = raw;
             }
         }
@@ -105,20 +105,51 @@ public static class AccountEndpoints
         if (passwordError is not null)
             return TypedResults.BadRequest((object)new { error = passwordError });
         if (string.IsNullOrWhiteSpace(body.CurrentPassword))
-            return TypedResults.BadRequest((object)new { error = "Senha atual obrigatoria." });
+            return TypedResults.BadRequest((object)new { error = "Senha atual obrigatória." });
 
         var analyst = await db.Analysts.FirstOrDefaultAsync(a => a.Id == id, ct);
         if (analyst is null)
             return TypedResults.Unauthorized();
-        if (!BCrypt.Net.BCrypt.Verify(body.CurrentPassword.Trim(), analyst.PasswordHash))
+        if (!Validation.VerifyPassword(body.CurrentPassword, analyst.PasswordHash))
             return TypedResults.BadRequest((object)new { error = "Senha atual incorreta." });
-        if (body.CurrentPassword.Trim() == body.NewPassword.Trim())
+        if (body.CurrentPassword == body.NewPassword)
             return TypedResults.BadRequest((object)new { error = "A nova senha deve ser diferente da atual." });
 
-        analyst.PasswordHash = BCrypt.Net.BCrypt.HashPassword(body.NewPassword.Trim());
+        analyst.PasswordHash = BCrypt.Net.BCrypt.HashPassword(body.NewPassword);
         analyst.MustChangePassword = false;
+        analyst.TokenVersion++; // revoga outras sessões (esta precisa logar de novo)
         analyst.UpdatedAt = DateTimeOffset.UtcNow;
+        await db.PasswordResetTokens.Where(x => x.AnalystId == analyst.Id).ExecuteDeleteAsync(ct);
+        AdminAudit.Add(db, analyst.TenantId, user, "password_changed", "analyst", analyst.Id.ToString());
         await db.SaveChangesAsync(ct);
         return TypedResults.NoContent();
+    }
+
+    /// <summary>Só PNG/JPEG/WebP com base64 válido e magic bytes conferindo (sem SVG/script).</summary>
+    private static bool IsValidAvatarDataUrl(string raw)
+    {
+        var comma = raw.IndexOf(',');
+        if (comma < 0) return false;
+        var header = raw[..comma].ToLowerInvariant();
+        var kind = header switch
+        {
+            "data:image/png;base64" => "png",
+            "data:image/jpeg;base64" => "jpeg",
+            "data:image/webp;base64" => "webp",
+            _ => null
+        };
+        if (kind is null) return false;
+        byte[] bytes;
+        try { bytes = Convert.FromBase64String(raw[(comma + 1)..]); }
+        catch { return false; }
+        if (bytes.Length < 12) return false;
+        return kind switch
+        {
+            "png" => bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47,
+            "jpeg" => bytes[0] == 0xFF && bytes[1] == 0xD8,
+            "webp" => bytes[0] == 0x52 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x46 &&
+                      bytes[8] == 0x57 && bytes[9] == 0x45 && bytes[10] == 0x42 && bytes[11] == 0x50,
+            _ => false
+        };
     }
 }

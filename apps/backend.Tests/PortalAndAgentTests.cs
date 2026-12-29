@@ -35,8 +35,9 @@ public class PortalAndAgentTests(VisoHelpFactory factory) : IClassFixture<VisoHe
         access.EnsureSuccessStatusCode();
         var token = (await TestClient.ReadJsonAsync(access)).GetProperty("devRequesterToken").GetString();
 
-        var mine = await TestClient.ReadJsonAsync(
-            await anon.GetAsync($"/api/v1/public/my-tickets?code={code}&requesterToken={token}"));
+        var mineRequest = new HttpRequestMessage(HttpMethod.Get, $"/api/v1/public/my-tickets?code={code}");
+        mineRequest.Headers.Add("X-Requester-Token", token);
+        var mine = await TestClient.ReadJsonAsync(await anon.SendAsync(mineRequest));
         Assert.Equal(1, mine.GetArrayLength());
 
         var comment = await anon.PostAsJsonAsync($"/api/v1/public/tickets/{ticketId}/comments", new
@@ -70,12 +71,12 @@ public class PortalAndAgentTests(VisoHelpFactory factory) : IClassFixture<VisoHe
             cpuSummary = "i7", gpuSummary = (string?)null, lastOsBootAt = (DateTimeOffset?)null, cpuTempC = 55
         };
 
-        var first = await anon.PostAsJsonAsync("/api/v1/agent/sync", Sync("chave-agente-1", code1));
+        var first = await anon.PostAsJsonAsync("/api/v1/agent/sync", Sync("chave-agente-forte-0123456789abcdef", code1));
         first.EnsureSuccessStatusCode();
         var deviceId = (await TestClient.ReadJsonAsync(first)).GetProperty("id").GetGuid();
 
         // Mesmo agentKey com codigo de outro cliente: conflito, nao move.
-        var move = await anon.PostAsJsonAsync("/api/v1/agent/sync", Sync("chave-agente-1", code2));
+        var move = await anon.PostAsJsonAsync("/api/v1/agent/sync", Sync("chave-agente-forte-0123456789abcdef", code2));
         Assert.Equal(HttpStatusCode.Conflict, move.StatusCode);
 
         // Detalhe mascara a chave.
@@ -87,7 +88,7 @@ public class PortalAndAgentTests(VisoHelpFactory factory) : IClassFixture<VisoHe
         var rotate = await client.PostAsync($"/api/v1/devices/{deviceId}/rotate-agent-key", null);
         rotate.EnsureSuccessStatusCode();
         var newKey = (await TestClient.ReadJsonAsync(rotate)).GetProperty("agentKey").GetString();
-        Assert.NotEqual("chave-agente-1", newKey);
+        Assert.NotEqual("chave-agente-forte-0123456789abcdef", newKey);
         var syncNew = await anon.PostAsJsonAsync("/api/v1/agent/sync", Sync(newKey!, code1));
         syncNew.EnsureSuccessStatusCode();
 

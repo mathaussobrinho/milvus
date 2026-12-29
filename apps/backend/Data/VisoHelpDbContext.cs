@@ -30,6 +30,10 @@ public class VisoHelpDbContext(
     public DbSet<TicketEvent> TicketEvents => Set<TicketEvent>();
     public DbSet<ServiceApiKey> ServiceApiKeys => Set<ServiceApiKey>();
     public DbSet<RequesterAccessToken> RequesterAccessTokens => Set<RequesterAccessToken>();
+    public DbSet<AdminAuditLog> AdminAuditLogs => Set<AdminAuditLog>();
+    public DbSet<EmailOutbox> EmailOutbox => Set<EmailOutbox>();
+    public DbSet<IdempotencyRecord> IdempotencyRecords => Set<IdempotencyRecord>();
+    public DbSet<EmailVerificationToken> EmailVerificationTokens => Set<EmailVerificationToken>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -61,7 +65,7 @@ public class VisoHelpDbContext(
             entity.HasKey(d => d.Id);
             entity.Property(d => d.Id).HasColumnName("id");
             entity.Property(d => d.TenantId).HasColumnName("tenant_id").HasMaxLength(100).IsRequired();
-            entity.Property(d => d.AgentKey).HasColumnName("agent_key").HasMaxLength(80).IsRequired();
+            entity.Property(d => d.AgentKeyHash).HasColumnName("agent_key_hash").HasMaxLength(64).IsRequired();
             entity.Property(d => d.ClientName).HasColumnName("client_name").HasMaxLength(200).IsRequired();
             entity.Property(d => d.Hostname).HasColumnName("hostname").HasMaxLength(150).IsRequired();
             entity.Property(d => d.OperatingSystem).HasColumnName("operating_system").HasMaxLength(120).IsRequired();
@@ -80,7 +84,10 @@ public class VisoHelpDbContext(
             entity.Property(d => d.LastOsBootAt).HasColumnName("last_os_boot_at");
             entity.Property(d => d.CpuTempC).HasColumnName("cpu_temp_c");
             entity.Property(d => d.Notes).HasColumnName("notes").HasMaxLength(2000);
-            entity.HasIndex(d => d.AgentKey).IsUnique();
+            entity.HasIndex(d => d.AgentKeyHash).IsUnique();
+            entity.HasIndex(d => d.TenantId);
+            entity.HasIndex(d => d.ClientId);
+            entity.Property(d => d.UpdatedAt).HasColumnName("updated_at");
             entity.HasOne(d => d.Client)
                 .WithMany()
                 .HasForeignKey(d => d.ClientId)
@@ -140,6 +147,11 @@ public class VisoHelpDbContext(
                 .WithMany()
                 .HasForeignKey(t => t.DeviceId)
                 .OnDelete(DeleteBehavior.SetNull);
+            entity.HasIndex(t => new { t.TenantId, t.Status });
+            entity.HasIndex(t => t.ClientId);
+            entity.HasIndex(t => t.AssigneeAnalystId);
+            entity.HasIndex(t => t.DeviceId);
+            entity.HasIndex(t => new { t.TenantId, t.UpdatedAt });
         });
 
         modelBuilder.Entity<TicketComment>(entity =>
@@ -159,6 +171,7 @@ public class VisoHelpDbContext(
                 .WithMany()
                 .HasForeignKey(c => c.TicketId)
                 .OnDelete(DeleteBehavior.Cascade);
+            entity.HasIndex(c => c.TicketId);
             entity.HasOne(c => c.AuthorAnalyst)
                 .WithMany()
                 .HasForeignKey(c => c.AuthorAnalystId)
@@ -205,6 +218,7 @@ public class VisoHelpDbContext(
                 .OnDelete(DeleteBehavior.Cascade);
 
             entity.HasIndex(e => new { e.ClientId, e.Name });
+            entity.HasIndex(e => new { e.ClientId, e.Email });
         });
 
         modelBuilder.Entity<Analyst>(entity =>
@@ -222,6 +236,9 @@ public class VisoHelpDbContext(
             entity.Property(a => a.IsMaster).HasColumnName("is_master");
             entity.Property(a => a.Role).HasColumnName("role").HasMaxLength(30).IsRequired().HasDefaultValue(AnalystRoles.Analista);
             entity.Property(a => a.LastLoginAt).HasColumnName("last_login_at");
+            entity.Property(a => a.TokenVersion).HasColumnName("token_version");
+            entity.Property(a => a.FailedLoginCount).HasColumnName("failed_login_count");
+            entity.Property(a => a.LockedUntil).HasColumnName("locked_until");
             entity.Property(a => a.CreatedAt).HasColumnName("created_at");
             entity.Property(a => a.UpdatedAt).HasColumnName("updated_at");
             entity.HasIndex(a => new { a.TenantId, a.Email }).IsUnique();
@@ -281,6 +298,9 @@ public class VisoHelpDbContext(
             entity.Property(t => t.Status).HasColumnName("status").HasMaxLength(30).IsRequired();
             entity.Property(t => t.Plan).HasColumnName("plan").HasMaxLength(50).IsRequired();
             entity.Property(t => t.TrialEndsAt).HasColumnName("trial_ends_at");
+            entity.Property(t => t.EmailVerifiedAt).HasColumnName("email_verified_at");
+            entity.Property(t => t.TermsAcceptedAt).HasColumnName("terms_accepted_at");
+            entity.Property(t => t.TermsAcceptedIp).HasColumnName("terms_accepted_ip").HasMaxLength(64);
             entity.Property(t => t.TimeZoneId).HasColumnName("time_zone_id").HasMaxLength(100).IsRequired();
             entity.Property(t => t.BusinessStartHour).HasColumnName("business_start_hour");
             entity.Property(t => t.BusinessEndHour).HasColumnName("business_end_hour");
@@ -313,6 +333,7 @@ public class VisoHelpDbContext(
             entity.Property(x => x.Type).HasColumnName("type").HasMaxLength(50).IsRequired();
             entity.Property(x => x.ActorName).HasColumnName("actor_name").HasMaxLength(200).IsRequired();
             entity.Property(x => x.ActorAnalystId).HasColumnName("actor_analyst_id");
+            entity.Property(x => x.ActorType).HasColumnName("actor_type").HasMaxLength(20).IsRequired().HasDefaultValue("analyst");
             entity.Property(x => x.Details).HasColumnName("details").HasMaxLength(500);
             entity.Property(x => x.CreatedAt).HasColumnName("created_at");
             entity.HasIndex(x => new { x.TicketId, x.CreatedAt });
@@ -333,6 +354,7 @@ public class VisoHelpDbContext(
             entity.Property(x => x.CreatedByAnalystId).HasColumnName("created_by_analyst_id");
             entity.Property(x => x.LastUsedAt).HasColumnName("last_used_at");
             entity.Property(x => x.RevokedAt).HasColumnName("revoked_at");
+            entity.Property(x => x.ExpiresAt).HasColumnName("expires_at");
             entity.Property(x => x.CreatedAt).HasColumnName("created_at");
             entity.Property(x => x.UpdatedAt).HasColumnName("updated_at");
             entity.HasIndex(x => x.KeyHash).IsUnique();
@@ -353,6 +375,80 @@ public class VisoHelpDbContext(
             entity.HasIndex(x => new { x.ClientId, x.Email });
         });
 
+        modelBuilder.Entity<AdminAuditLog>(entity =>
+        {
+            entity.ToTable("admin_audit_logs");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Id).HasColumnName("id");
+            entity.Property(x => x.TenantId).HasColumnName("tenant_id").HasMaxLength(100).IsRequired();
+            entity.Property(x => x.ActorType).HasColumnName("actor_type").HasMaxLength(20).IsRequired();
+            entity.Property(x => x.ActorId).HasColumnName("actor_id");
+            entity.Property(x => x.ActorName).HasColumnName("actor_name").HasMaxLength(200).IsRequired();
+            entity.Property(x => x.Action).HasColumnName("action").HasMaxLength(80).IsRequired();
+            entity.Property(x => x.TargetType).HasColumnName("target_type").HasMaxLength(50);
+            entity.Property(x => x.TargetId).HasColumnName("target_id").HasMaxLength(100);
+            entity.Property(x => x.Details).HasColumnName("details").HasMaxLength(500);
+            entity.Property(x => x.IpAddress).HasColumnName("ip_address").HasMaxLength(64);
+            entity.Property(x => x.CreatedAt).HasColumnName("created_at");
+            entity.HasIndex(x => new { x.TenantId, x.CreatedAt });
+        });
+
+        modelBuilder.Entity<EmailOutbox>(entity =>
+        {
+            entity.ToTable("email_outbox");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Id).HasColumnName("id");
+            entity.Property(x => x.TenantId).HasColumnName("tenant_id").HasMaxLength(100).IsRequired();
+            entity.Property(x => x.To).HasColumnName("to_email").HasMaxLength(200).IsRequired();
+            entity.Property(x => x.Subject).HasColumnName("subject").HasMaxLength(300).IsRequired();
+            entity.Property(x => x.Body).HasColumnName("body").HasMaxLength(10000).IsRequired();
+            entity.Property(x => x.Status).HasColumnName("status").HasMaxLength(20).IsRequired();
+            entity.Property(x => x.Attempts).HasColumnName("attempts");
+            entity.Property(x => x.NextAttemptAt).HasColumnName("next_attempt_at");
+            entity.Property(x => x.SentAt).HasColumnName("sent_at");
+            entity.Property(x => x.LastError).HasColumnName("last_error").HasMaxLength(500);
+            entity.Property(x => x.DedupeKey).HasColumnName("dedupe_key").HasMaxLength(200);
+            entity.Property(x => x.CreatedAt).HasColumnName("created_at");
+            entity.HasIndex(x => new { x.Status, x.NextAttemptAt });
+            entity.HasIndex(x => x.DedupeKey).IsUnique().HasFilter("dedupe_key IS NOT NULL");
+        });
+
+        modelBuilder.Entity<IdempotencyRecord>(entity =>
+        {
+            entity.ToTable("idempotency_records");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Id).HasColumnName("id");
+            entity.Property(x => x.TenantId).HasColumnName("tenant_id").HasMaxLength(100).IsRequired();
+            entity.Property(x => x.Scope).HasColumnName("scope").HasMaxLength(200).IsRequired();
+            entity.Property(x => x.Key).HasColumnName("key").HasMaxLength(200).IsRequired();
+            entity.Property(x => x.RequestHash).HasColumnName("request_hash").HasMaxLength(64).IsRequired();
+            entity.Property(x => x.ResourceId).HasColumnName("resource_id");
+            entity.Property(x => x.CreatedAt).HasColumnName("created_at");
+            entity.HasIndex(x => new { x.Scope, x.Key }).IsUnique();
+        });
+
+        modelBuilder.Entity<EmailVerificationToken>(entity =>
+        {
+            entity.ToTable("email_verification_tokens");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Id).HasColumnName("id");
+            entity.Property(x => x.TenantId).HasColumnName("tenant_id").HasMaxLength(100).IsRequired();
+            entity.Property(x => x.AnalystId).HasColumnName("analyst_id");
+            entity.Property(x => x.TokenHash).HasColumnName("token_hash").HasMaxLength(100).IsRequired();
+            entity.Property(x => x.ExpiresAt).HasColumnName("expires_at");
+            entity.Property(x => x.CreatedAt).HasColumnName("created_at");
+            entity.HasIndex(x => x.TokenHash);
+        });
+
+        // Concorrência otimista no Postgres (xmin); Sqlite de teste não tem.
+        if (Database.ProviderName?.Contains("Npgsql", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            modelBuilder.Entity<Ticket>().Property<uint>("xmin").IsRowVersion();
+            modelBuilder.Entity<Client>().Property<uint>("xmin").IsRowVersion();
+            modelBuilder.Entity<Device>().Property<uint>("xmin").IsRowVersion();
+            modelBuilder.Entity<Analyst>().Property<uint>("xmin").IsRowVersion();
+        }
+
         // Isolamento multi-tenant (Fase 1): filtro global em tudo que tem tenant.
         modelBuilder.Entity<Device>().HasQueryFilter(e => TenantBypass || e.TenantId == CurrentTenantId);
         modelBuilder.Entity<DeviceAlert>().HasQueryFilter(e => TenantBypass || e.TenantId == CurrentTenantId);
@@ -368,5 +464,8 @@ public class VisoHelpDbContext(
         modelBuilder.Entity<SlaPolicy>().HasQueryFilter(e => TenantBypass || e.TenantId == CurrentTenantId);
         modelBuilder.Entity<ServiceApiKey>().HasQueryFilter(e => TenantBypass || e.TenantId == CurrentTenantId);
         modelBuilder.Entity<RequesterAccessToken>().HasQueryFilter(e => TenantBypass || e.TenantId == CurrentTenantId);
+        modelBuilder.Entity<AdminAuditLog>().HasQueryFilter(e => TenantBypass || e.TenantId == CurrentTenantId);
+        modelBuilder.Entity<EmailVerificationToken>().HasQueryFilter(e => TenantBypass || e.TenantId == CurrentTenantId);
+        // EmailOutbox/IdempotencyRecord: sem filtro (worker/escopo próprio), nunca expostos por API.
     }
 }
