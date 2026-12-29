@@ -27,6 +27,13 @@ $agentDir = Join-Path $root "apps\agent"
 Copy-Item (Join-Path $agentDir "appsettings.json") (Join-Path $outDir "appsettings.json") -Force
 Copy-Item (Join-Path $agentDir "appsettings.Production.json") (Join-Path $outDir "appsettings.Production.json") -Force
 
+# Carimbo de versao dentro do ZIP: deploy/painel conferem se o pacote e o atual.
+$csproj = Get-Content "$root\apps\agent\VisoHelp.Agent.csproj" -Raw
+$version = if ($csproj -match '<Version>([^<]+)</Version>') { $Matches[1] } else { "desconhecida" }
+$versionPath = Join-Path $outDir "agent-version.txt"
+Set-Content -Path $versionPath -Value $version -Encoding ascii
+Write-Host "Versao do agente: $version"
+
 $zipPath = Join-Path $root "release\VisoHelp.Agent.zip"
 $readme = Join-Path $PSScriptRoot "INSTALAR.txt"
 $uninstallCmd = Join-Path $PSScriptRoot "Desinstalar-VisoHelp-Agent.cmd"
@@ -35,7 +42,7 @@ Remove-Item $zipPath -ErrorAction SilentlyContinue
 $exePath = Join-Path $outDir "VisoHelp.Agent.exe"
 $jsonPath = Join-Path $outDir "appsettings.json"
 $prodJsonPath = Join-Path $outDir "appsettings.Production.json"
-$items = @($exePath)
+$items = @($exePath, $versionPath)
 if (Test-Path $jsonPath) { $items += $jsonPath }
 if (Test-Path $prodJsonPath) { $items += $prodJsonPath }
 if (Test-Path $readme) { $items += $readme }

@@ -19,7 +19,13 @@ public static class AuthHelperExtensions
     public static bool IsServiceKey(ClaimsPrincipal user) =>
         user.HasClaim("auth_type", "service_key");
     public static bool IsAdmin(ClaimsPrincipal user) =>
-        user.HasClaim("role", Domain.AnalystRoles.Admin) || user.HasClaim("is_master", "true");
+        !IsServiceKey(user) &&
+        (user.HasClaim("role", Domain.AnalystRoles.Admin) || user.HasClaim("is_master", "true"));
     public static string ActorName(ClaimsPrincipal user) =>
-        user.FindFirstValue(ClaimTypes.Name) ?? (IsServiceKey(user) ? "Servico (API)" : "Analista");
+        user.FindFirstValue(ClaimTypes.Name) ?? (IsServiceKey(user) ? "Serviço (API)" : "Analista");
+    public static string ActorType(ClaimsPrincipal user) => IsServiceKey(user) ? "service" : "analyst";
+    public static string Scope(ClaimsPrincipal user) =>
+        user.FindFirstValue("scope") ?? "operational";
+    public static bool IsReadOnlyServiceKey(ClaimsPrincipal user) =>
+        IsServiceKey(user) && string.Equals(Scope(user), "read-only", StringComparison.OrdinalIgnoreCase);
 }

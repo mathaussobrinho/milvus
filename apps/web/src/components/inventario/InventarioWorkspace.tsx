@@ -36,6 +36,11 @@ export type DeviceRow = {
   gpuSummary: string | null;
   lastOsBootAt: string | null;
   cpuTempC: number | null;
+  agentVersion: string | null;
+  freeDiskGb: number | null;
+  diskSummary: string | null;
+  adoptionStatus: string;
+  possibleDuplicateOfDeviceId: string | null;
 };
 
 type ClientOpt = { id: string; name: string };
@@ -241,7 +246,11 @@ export function InventarioWorkspace({ initialDevices, initialClients }: Props) {
                           d.isOnline ? "bg-success" : "bg-muted"
                         }`}
                       />
-                      {d.isOnline ? "Online" : "Offline"}
+                      {d.adoptionStatus === "pending"
+                        ? "Aguardando aprovação"
+                        : d.isOnline
+                          ? "Online"
+                          : "Offline"}
                     </span>
                   </td>
                   <td className="px-4 py-3 font-medium">{d.clientName}</td>
@@ -258,6 +267,15 @@ export function InventarioWorkspace({ initialDevices, initialClients }: Props) {
                         CPU ~{d.cpuTempC}°C
                       </p>
                     ) : null}
+                    {!d.agentVersion ? (
+                      <p className="mt-1 text-xs font-medium text-warning">
+                        Agente antigo — atualize nesta máquina
+                      </p>
+                    ) : (
+                      <p className="mt-1 text-xs text-muted">
+                        Agente v{d.agentVersion}
+                      </p>
+                    )}
                   </td>
                   <td className="px-4 py-3 text-xs text-muted">
                     {d.lastOsBootAt

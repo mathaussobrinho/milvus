@@ -26,7 +26,9 @@ public record CreateTicketRequest(
     string? InternalNotes,
     string Priority,
     Guid? ClientId,
-    Guid? DeviceId);
+    Guid? DeviceId,
+    /// <summary>Alias aceito de InternalNotes (antes era descartado em silêncio).</summary>
+    string? Description = null);
 
 public record PatchTicketRequest(
     string? Status,
@@ -37,7 +39,9 @@ public record PatchTicketRequest(
     Guid? ClientId,
     Guid? DeviceId,
     Guid? AssigneeAnalystId,
-    bool? UpdateAssignee);
+    bool? UpdateAssignee,
+    bool? ClearClientId = null,
+    bool? ClearDeviceId = null);
 
 public record DeviceListItemDto(
     Guid Id,
@@ -58,7 +62,12 @@ public record DeviceListItemDto(
     string? CpuSummary,
     string? GpuSummary,
     DateTimeOffset? LastOsBootAt,
-    int? CpuTempC);
+    int? CpuTempC,
+    string? AgentVersion,
+    int? FreeDiskGb = null,
+    string? DiskSummary = null,
+    string AdoptionStatus = "active",
+    Guid? PossibleDuplicateOfDeviceId = null);
 
 public record DeviceDetailDto(
     Guid Id,
@@ -80,9 +89,14 @@ public record DeviceDetailDto(
     string? GpuSummary,
     DateTimeOffset? LastOsBootAt,
     int? CpuTempC,
+    string? AgentVersion,
     string? Notes,
     string AgentKey,
-    DateTimeOffset CreatedAt);
+    DateTimeOffset CreatedAt,
+    int? FreeDiskGb = null,
+    string? DiskSummary = null,
+    string AdoptionStatus = "active",
+    Guid? PossibleDuplicateOfDeviceId = null);
 
 public record PatchDeviceRequest(
     string? ClientName,
@@ -107,7 +121,16 @@ public record AgentSyncRequest(
     string? CpuSummary,
     string? GpuSummary,
     DateTimeOffset? LastOsBootAt,
-    int? CpuTempC);
+    int? CpuTempC,
+    string? AgentVersion = null,
+    int? FreeDiskGb = null,
+    string? DiskSummary = null);
+
+/// <summary>Troca do link de uso único do agente por sessão do portal do dispositivo.</summary>
+public record DevicePortalSessionRequest(string PublicCode, string DeviceToken);
+
+/// <summary>Aprovação de adoção em quarentena; MergeIntoDeviceId = fundir no dispositivo existente.</summary>
+public record ApproveAdoptionRequest(Guid? MergeIntoDeviceId = null);
 
 public record PublicClientByCodeDto(Guid Id, string Name, string PublicCode);
 
@@ -120,7 +143,9 @@ public record PublicCreateTicketRequest(
     string? RequesterPhone,
     string? RequesterDepartment,
     string? RequesterRole,
-    string? AgentKey);
+    string? AgentKey,
+    string? CaptchaToken = null,
+    string? DeviceSession = null);
 
 /// <summary>Perfil do solicitante para pre-preencher o portal (atalho com agentKey).</summary>
 public record PublicRequesterProfileDto(
@@ -154,7 +179,9 @@ public record PublicTicketDetailForClientDto(
     string? RequesterName,
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt,
-    IReadOnlyList<PublicTicketCommentForClientDto> Comments);
+    IReadOnlyList<PublicTicketCommentForClientDto> Comments,
+    DateTimeOffset? SlaResolutionDueAt = null,
+    string? AssigneeName = null);
 
 /// <summary>Comentario publico: use <see cref="AgentKey"/> (atalho do agente) ou <see cref="RequesterEmail"/> (legado).</summary>
 public record PublicTicketCommentCreateRequest(
@@ -162,7 +189,8 @@ public record PublicTicketCommentCreateRequest(
     string Body,
     string? AgentKey,
     string? RequesterEmail,
-    string? RequesterToken = null);
+    string? RequesterToken = null,
+    string? DeviceSession = null);
 
 public record ClientListItemDto(
     Guid Id,
@@ -227,7 +255,7 @@ public record AnalystListItemDto(
     DateTimeOffset UpdatedAt,
     string Role = "Analista");
 
-public record CreateAnalystRequest(string Name, string Email, string Password, bool? MustChangePasswordOnNextLogin, string? Phone);
+public record CreateAnalystRequest(string Name, string Email, string Password, bool? MustChangePasswordOnNextLogin, string? Phone, string? Role = null);
 
 public record PatchAnalystRequest(string? Name, string? Email, string? Password, bool? MustChangePassword, string? Phone, string? Role = null);
 
@@ -334,14 +362,18 @@ public record SignupRequest(
     string AdminName,
     string Email,
     string Password,
-    string? Slug = null);
+    string? Slug = null,
+    bool? AcceptTerms = null,
+    string? CaptchaToken = null);
+
+public record VerifyEmailRequest(string Email, string Token, string? TenantSlug = null);
 
 public record ChangePasswordRequest(string CurrentPassword, string NewPassword);
 
 /// <summary>Pede o token do solicitante por e-mail (portal sem e-mail digitado como senha).</summary>
 public record RequesterAccessRequest(string PublicCode, string Email);
 
-public record CreateServiceKeyRequest(string Name, string? Scopes = null);
+public record CreateServiceKeyRequest(string Name, string? Scopes = null, DateTimeOffset? ExpiresAt = null);
 
 public record ServiceKeyDto(
     Guid Id,
@@ -350,7 +382,8 @@ public record ServiceKeyDto(
     string Scopes,
     DateTimeOffset? LastUsedAt,
     DateTimeOffset? RevokedAt,
-    DateTimeOffset CreatedAt);
+    DateTimeOffset CreatedAt,
+    DateTimeOffset? ExpiresAt = null);
 
 public record PatchTenantRequest(
     string? Name,

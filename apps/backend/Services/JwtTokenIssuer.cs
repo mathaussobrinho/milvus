@@ -11,10 +11,10 @@ public class JwtTokenIssuer(IConfiguration configuration)
     public string CreateAccessToken(Analyst analyst, out int expiresInSeconds)
     {
         var section = configuration.GetSection("Jwt");
-        var key = section["Key"] ?? throw new InvalidOperationException("Jwt:Key nao configurada.");
+        var key = section["Key"] ?? throw new InvalidOperationException("Jwt:Key não configurada.");
         var issuer = section["Issuer"] ?? "VisoHelp";
         var audience = section["Audience"] ?? "VisoHelp.Web";
-        var minutes = int.TryParse(section["ExpiresMinutes"], out var m) ? m : 720;
+        var minutes = Math.Clamp(int.TryParse(section["ExpiresMinutes"], out var m) ? m : 720, 5, 60 * 24 * 7);
 
         if (key.Length < 32)
             throw new InvalidOperationException("Jwt:Key deve ter pelo menos 32 caracteres.");
@@ -31,7 +31,8 @@ public class JwtTokenIssuer(IConfiguration configuration)
             new(ClaimTypes.Name, analyst.Name),
             new(ClaimTypes.Role, AnalystRoles.ForAnalyst(analyst)),
             new("role", AnalystRoles.ForAnalyst(analyst)),
-            new("tenant_id", analyst.TenantId)
+            new("tenant_id", analyst.TenantId),
+            new("token_version", analyst.TokenVersion.ToString())
         };
 
         if (analyst.IsMaster)

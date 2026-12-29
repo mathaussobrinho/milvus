@@ -29,3 +29,16 @@ O arquivo VisoHelp.Agent.exe inclui o runtime .NET: NAO e necessario instalar o 
 Para gerar o .exe a partir do codigo-fonte (na sua maquina de desenvolvimento):
   powershell -File installer\publish-release.ps1
 A saida fica na pasta "release\" na raiz do projeto.
+
+Notas (agente 1.2.0):
+- A KEY publica do cliente tem 10 caracteres; o assistente aceita colar com
+  espacos/hifens.
+- PC compartilhado: config e chave do agente ficam em %ProgramData%\VisoHelp
+  (por maquina, nao por usuario). Todos os logins usam o mesmo dispositivo;
+  nao reinstale por usuario.
+- O atalho "VisoHelp Abrir chamado" chama o agente, que abre o portal ja
+  identificado por este computador (link de uso unico). Cada pessoa informa
+  o proprio nome/e-mail ao abrir o chamado; nada disso fica salvo no PC.
+- Reinstalacao sem a chave antiga: o dispositivo entra em quarentena no
+  painel (Inventario > Aguardando aprovacao) ate um Admin fundir com o
+  cadastro existente ou aprovar como novo. Nao crie duplicado manualmente.

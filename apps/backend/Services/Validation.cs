@@ -1,53 +1,76 @@
+using System.Net.Mail;
+using System.Text;
+
 namespace VisoHelp.Api.Services;
 
-/// <summary>
-/// Validacao de entrada: campo invalido/longo vira 400 com mensagem, nunca
-/// 500 de banco. Limites espelham o mapeamento EF.
-/// </summary>
+/// <summary>Validação de entrada: campo inválido/longo vira 400 com mensagem, nunca 500.</summary>
 public static class Validation
 {
     public const int MinPasswordLength = 10;
+    /// <summary>BCrypt só usa os primeiros 72 bytes; acima disso senhas distintas colidem.</summary>
+    public const int MaxPasswordBytes = 72;
 
     public static string? Required(string? value, string field, int maxLength)
     {
         if (string.IsNullOrWhiteSpace(value))
-            return $"{field} obrigatorio.";
+            return $"{field} obrigatório.";
         if (value.Trim().Length > maxLength)
-            return $"{field} deve ter no maximo {maxLength} caracteres.";
+            return $"{field} deve ter no máximo {maxLength} caracteres.";
         return null;
     }
 
     public static string? Optional(string? value, string field, int maxLength) =>
         value is not null && value.Trim().Length > maxLength
-            ? $"{field} deve ter no maximo {maxLength} caracteres."
+            ? $"{field} deve ter no máximo {maxLength} caracteres."
             : null;
+
+    /// <summary>Campo presente mas vazio em PATCH de campo obrigatório = 400 (nunca silêncio).</summary>
+    public static string? PresentNotEmpty(string? value, string field, int maxLength) =>
+        value is null ? null : Required(value, field, maxLength);
 
     public static string? Email(string? value, string field = "E-mail", bool required = true)
     {
         if (string.IsNullOrWhiteSpace(value))
-            return required ? $"{field} obrigatorio." : null;
+            return required ? $"{field} obrigatório." : null;
         var v = value.Trim();
         if (v.Length > 200)
-            return $"{field} deve ter no maximo 200 caracteres.";
-        var at = v.IndexOf('@');
-        if (at <= 0 || at != v.LastIndexOf('@') || at == v.Length - 1 || !v[(at + 1)..].Contains('.') || v.Any(char.IsWhiteSpace))
-            return $"{field} invalido.";
+            return $"{field} deve ter no máximo 200 caracteres.";
+        if (!MailAddress.TryCreate(v, out var parsed) ||
+            !string.Equals(parsed.Address, v, StringComparison.OrdinalIgnoreCase))
+            return $"{field} inválido.";
+        var domain = v[(v.IndexOf('@') + 1)..];
+        var labels = domain.Split('.');
+        if (labels.Length < 2 || labels.Any(l => l.Length == 0 || l.StartsWith('-') || l.EndsWith('-')) ||
+            labels[^1].Length < 2 || !labels[^1].All(char.IsLetter))
+            return $"{field} inválido.";
         return null;
     }
 
     public static string? Password(string? value)
     {
         if (string.IsNullOrWhiteSpace(value))
-            return "Senha obrigatoria.";
-        if (value.Trim().Length < MinPasswordLength)
+            return "Senha obrigatória.";
+        // Sem Trim: espaço na ponta faz parte da senha (hash grava o valor exato).
+        if (value.Length < MinPasswordLength)
             return $"Senha deve ter pelo menos {MinPasswordLength} caracteres.";
-        if (value.Length > 200)
-            return "Senha muito longa.";
+        if (Encoding.UTF8.GetByteCount(value) > MaxPasswordBytes)
+            return $"Senha muito longa (máximo {MaxPasswordBytes} bytes).";
         return null;
+    }
+
+    /// <summary>Confere senha aceitando o Trim legado (senhas gravadas antes desta correção).</summary>
+    public static bool VerifyPassword(string? password, string hash)
+    {
+        if (string.IsNullOrEmpty(password)) return false;
+        if (BCrypt.Net.BCrypt.Verify(password, hash)) return true;
+        var trimmed = password.Trim();
+        return trimmed != password && trimmed.Length > 0 && BCrypt.Net.BCrypt.Verify(trimmed, hash);
     }
 
     public static string? First(params string?[] errors) => errors.FirstOrDefault(e => e is not null);
 
     public static IResult BadRequest(string error) => Results.BadRequest(new { error });
     public static IResult Conflict(string error) => Results.Conflict(new { error });
+    public static IResult NotFound(string error = "Registro não encontrado.") =>
+        Results.Json(new { error }, statusCode: StatusCodes.Status404NotFound);
 }

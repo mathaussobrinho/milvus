@@ -86,8 +86,15 @@ public static class SlaService
         {
             policy = SlaPolicy.DefaultsFor(ticket.TenantId).First(p => p.Priority == ticket.Priority);
         }
-        ticket.SlaFirstResponseDueAt = AddBusinessMinutes(ticket.CreatedAt, policy.FirstResponseMinutes, tenant);
-        ticket.SlaResolutionDueAt = AddBusinessMinutes(ticket.CreatedAt, policy.ResolutionMinutes, tenant);
+        var firstDue = AddBusinessMinutes(ticket.CreatedAt, policy.FirstResponseMinutes, tenant);
+        var resolutionDue = AddBusinessMinutes(ticket.CreatedAt, policy.ResolutionMinutes, tenant);
+        // Prazo mudou (ex.: prioridade nova): rearma o alerta daquele prazo.
+        if (ticket.SlaFirstResponseDueAt != firstDue)
+            ticket.SlaFirstResponseAlertSentAt = null;
+        if (ticket.SlaResolutionDueAt != resolutionDue)
+            ticket.SlaResolutionAlertSentAt = null;
+        ticket.SlaFirstResponseDueAt = firstDue;
+        ticket.SlaResolutionDueAt = resolutionDue;
     }
 
     public static bool IsFirstResponseBreached(Ticket t, DateTimeOffset now) =>
@@ -96,7 +103,12 @@ public static class SlaService
     public static bool IsResolutionBreached(Ticket t, DateTimeOffset now) =>
         t.ResolvedAt is null && t.SlaResolutionDueAt is { } due && due < now && !TicketStatuses.IsTerminal(t.Status);
 
-    /// <summary>Em risco: vence nas proximas 2 horas e ainda nao estourou.</summary>
+    /// <summary>Estouro histórico (relatório): respondeu/resolveu depois do prazo, ou segue estourado.</summary>
+    public static bool WasBreached(Ticket t, DateTimeOffset now) =>
+        (t.SlaFirstResponseDueAt is { } fr && (t.FirstResponseAt ?? (TicketStatuses.IsTerminal(t.Status) ? t.ResolvedAt : now)) is { } frAt && frAt > fr) ||
+        (t.SlaResolutionDueAt is { } res && (t.ResolvedAt ?? now) > res && (t.ResolvedAt is not null || !TicketStatuses.IsTerminal(t.Status)));
+
+    /// <summary>Em risco: vence nas próximas 2 horas e ainda não estourou.</summary>
     public static bool IsAtRisk(Ticket t, DateTimeOffset now) =>
         !TicketStatuses.IsTerminal(t.Status) &&
         ((t.FirstResponseAt is null && t.SlaFirstResponseDueAt is { } fr && fr >= now && fr <= now.AddHours(2)) ||

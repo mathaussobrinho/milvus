@@ -12,7 +12,8 @@ public static class TicketAudit
         string type,
         string actorName,
         Guid? actorAnalystId = null,
-        string? details = null)
+        string? details = null,
+        string actorType = "analyst")
     {
         db.TicketEvents.Add(new TicketEvent
         {
@@ -21,6 +22,7 @@ public static class TicketAudit
             Type = type,
             ActorName = string.IsNullOrWhiteSpace(actorName) ? "Sistema" : actorName.Trim(),
             ActorAnalystId = actorAnalystId,
+            ActorType = actorType,
             Details = details is { Length: > 500 } ? details[..500] : details,
             CreatedAt = DateTimeOffset.UtcNow
         });

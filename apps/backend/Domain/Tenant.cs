@@ -17,6 +17,9 @@ public class Tenant
     /// <summary>Plano comercial (billing e Fase 3; aqui so registro).</summary>
     public string Plan { get; set; } = "trial";
     public DateTimeOffset? TrialEndsAt { get; set; }
+    public DateTimeOffset? EmailVerifiedAt { get; set; }
+    public DateTimeOffset? TermsAcceptedAt { get; set; }
+    public string? TermsAcceptedIp { get; set; }
     /// <summary>Fuso do horario comercial/SLA (IANA).</summary>
     public string TimeZoneId { get; set; } = "America/Sao_Paulo";
     /// <summary>Inicio do expediente (hora local, 0-23).</summary>

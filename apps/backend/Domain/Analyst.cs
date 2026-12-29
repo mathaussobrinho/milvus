@@ -15,6 +15,10 @@ public class Analyst
     /// <summary>Admin | Analista. IsMaster implica Admin (legado).</summary>
     public string Role { get; set; } = AnalystRoles.Analista;
     public DateTimeOffset? LastLoginAt { get; set; }
+    /// <summary>Versão da sessão: JWT com versão antiga é recusado (troca de senha/papel revoga).</summary>
+    public int TokenVersion { get; set; }
+    public int FailedLoginCount { get; set; }
+    public DateTimeOffset? LockedUntil { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 

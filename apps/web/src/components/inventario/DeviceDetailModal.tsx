@@ -35,6 +35,11 @@ type DeviceDetail = {
   gpuSummary: string | null;
   lastOsBootAt: string | null;
   cpuTempC: number | null;
+  agentVersion: string | null;
+  freeDiskGb: number | null;
+  diskSummary: string | null;
+  adoptionStatus: string;
+  possibleDuplicateOfDeviceId: string | null;
   notes: string | null;
   agentKey: string;
   createdAt: string;
@@ -185,6 +190,59 @@ export function DeviceDetailModal({ deviceId, clients, onClose, onSaved }: Props
     }
   }
 
+  const [adoptionBusy, setAdoptionBusy] = useState(false);
+
+  async function onAdoption(action: "merge" | "approve" | "reject") {
+    if (!detail) return;
+    setAdoptionBusy(true);
+    try {
+      const res =
+        action === "reject"
+          ? await apiFetch(`/api/v1/devices/${deviceId}/reject-adoption`, {
+              method: "POST",
+            })
+          : await apiFetch(`/api/v1/devices/${deviceId}/approve-adoption`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                mergeIntoDeviceId:
+                  action === "merge"
+                    ? detail.possibleDuplicateOfDeviceId
+                    : null,
+              }),
+            });
+      if (!res.ok) {
+        const j = (await res.json().catch(() => null)) as {
+          error?: string;
+        } | null;
+        showToast({
+          title:
+            j?.error ??
+            (res.status === 403
+              ? "Só um Admin pode decidir a adoção deste dispositivo."
+              : "Não foi possível concluir."),
+          variant: "error",
+        });
+        return;
+      }
+      showToast({
+        title:
+          action === "merge"
+            ? "Dispositivo fundido no cadastro existente. Histórico preservado."
+            : action === "approve"
+              ? "Dispositivo aprovado como novo."
+              : "Dispositivo rejeitado e removido da quarentena.",
+        variant: "success",
+      });
+      onSaved();
+      onClose();
+    } catch {
+      showToast({ title: "Não foi possível conectar. Confira sua conexão e tente de novo.", variant: "error" });
+    } finally {
+      setAdoptionBusy(false);
+    }
+  }
+
   const registeredClientLabel =
     detail?.clientId &&
     clients.find((c) => c.id === detail.clientId)?.name;
@@ -230,6 +288,48 @@ export function DeviceDetailModal({ deviceId, clients, onClose, onSaved }: Props
           />
         ) : (
           <form onSubmit={onSave} className="space-y-3 text-sm">
+            {detail.adoptionStatus === "pending" ? (
+              <div className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-3 text-xs">
+                <p className="font-semibold text-foreground">
+                  Reinstalação aguardando aprovação (Admin)
+                </p>
+                <p className="mt-1 text-muted">
+                  Este agente sincronizou com chave nova, mas o MAC/hostname
+                  bate com um dispositivo já cadastrado deste cliente. Ele
+                  está em quarentena: não abre chamado nem entra nas
+                  contagens até você decidir. Fundir mantém o histórico do
+                  cadastro antigo e passa a usar a chave nova.
+                </p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {detail.possibleDuplicateOfDeviceId ? (
+                    <button
+                      type="button"
+                      disabled={adoptionBusy}
+                      onClick={() => void onAdoption("merge")}
+                      className="min-h-10 rounded-lg bg-primary px-3 py-1.5 font-semibold text-on-primary disabled:opacity-50"
+                    >
+                      Fundir no dispositivo existente
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    disabled={adoptionBusy}
+                    onClick={() => void onAdoption("approve")}
+                    className="min-h-10 rounded-lg border border-border bg-surface px-3 py-1.5 font-semibold text-foreground disabled:opacity-50"
+                  >
+                    Aprovar como novo
+                  </button>
+                  <button
+                    type="button"
+                    disabled={adoptionBusy}
+                    onClick={() => void onAdoption("reject")}
+                    className="min-h-10 rounded-lg border border-danger/50 px-3 py-1.5 font-semibold text-danger disabled:opacity-50"
+                  >
+                    Rejeitar
+                  </button>
+                </div>
+              </div>
+            ) : null}
             <div className="rounded-lg border border-border bg-background/50 px-3 py-2 text-xs text-muted">
               <p>
                 <span className="font-medium text-foreground">Status:</span>{" "}
@@ -248,6 +348,10 @@ export function DeviceDetailModal({ deviceId, clients, onClose, onSaved }: Props
               <p>
                 <span className="font-medium text-foreground">Temperatura CPU (aprox.):</span>{" "}
                 {detail.cpuTempC != null ? `${detail.cpuTempC} °C` : "—"}
+              </p>
+              <p>
+                <span className="font-medium text-foreground">Versão do agente:</span>{" "}
+                {detail.agentVersion ?? "antiga (não reporta versão) — atualize o agente nesta máquina"}
               </p>
               <p>
                 <span className="font-medium text-foreground">SO:</span> {detail.operatingSystem}

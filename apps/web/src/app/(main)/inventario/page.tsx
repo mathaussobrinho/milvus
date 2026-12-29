@@ -29,6 +29,11 @@ export default async function InventarioPage() {
         gpuSummary: string | null;
         lastOsBootAt: string | null;
         cpuTempC: number | null;
+        agentVersion: string | null;
+        freeDiskGb: number | null;
+        diskSummary: string | null;
+        adoptionStatus: string;
+        possibleDuplicateOfDeviceId: string | null;
       }[]
     >("/api/v1/devices"),
     fetchJson<{ id: string; name: string }[]>("/api/v1/clients"),
