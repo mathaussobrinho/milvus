@@ -24,6 +24,14 @@ services:
       MasterAnalyst__DefaultTeamName: ${MASTER_ANALYST_DEFAULT_TEAM_NAME:-Administradores}
       # true uma vez para aplicar MASTER_ANALYST_PASSWORD a um master já existente; depois volte a false.
       MasterAnalyst__ForcePasswordReset: ${MASTER_ANALYST_FORCE_PASSWORD_RESET:-false}
+      # E-mail transacional (SMTP) e URL publica do app (reset de senha / portal)
+      Email__Host: ${EMAIL_HOST:-}
+      Email__Port: ${EMAIL_PORT:-587}
+      Email__User: ${EMAIL_USER:-}
+      Email__Password: ${EMAIL_PASSWORD:-}
+      Email__From: ${EMAIL_FROM:-}
+      Email__EnableSsl: ${EMAIL_ENABLE_SSL:-true}
+      APP_PUBLIC_URL: ${APP_PUBLIC_URL:-https://app.dizparo.com.br}
     ports:
       - "${API_HOST_PORT:-5212}:8080"
     networks:
