@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
 using VisoHelp.Api.Contracts;
@@ -18,12 +19,15 @@ public static class PublicAuthEndpoints
         pub.MapPost("/auth/forgot-password", ForgotPasswordAsync).RequireRateLimiting("auth");
         pub.MapPost("/auth/reset-password", ResetPasswordAsync).RequireRateLimiting("auth");
         pub.MapGet("/public/client-by-code", ClientByCodeAsync).RequireRateLimiting("public");
+        pub.MapGet("/public/employees", PublicEmployeesAsync).RequireRateLimiting("public");
         pub.MapPost("/public/requester-access", RequesterAccessAsync).RequireRateLimiting("auth");
         pub.MapGet("/public/requester-profile", PublicRequesterProfileAsync).RequireRateLimiting("public");
         pub.MapPost("/public/tickets", PublicCreateTicketAsync).RequireRateLimiting("public");
         pub.MapGet("/public/my-tickets", PublicMyTicketsAsync).RequireRateLimiting("public");
         pub.MapGet("/public/tickets/{id:guid}", PublicTicketDetailForClientAsync).RequireRateLimiting("public");
         pub.MapPost("/public/tickets/{id:guid}/comments", PublicTicketCommentFromClientAsync).RequireRateLimiting("public");
+        pub.MapPost("/public/tickets/{id:guid}/reopen", PublicReopenTicketAsync).RequireRateLimiting("public");
+        pub.MapPost("/inbound/email", InboundEmailAsync).RequireRateLimiting("public");
         pub.MapPost("/agent/sync", AgentSyncAsync).RequireRateLimiting("agent");
         pub.MapPost("/agent/portal-link", AgentPortalLinkAsync).RequireRateLimiting("agent");
         pub.MapPost("/public/device-portal-session", DevicePortalSessionAsync).RequireRateLimiting("public");
@@ -491,6 +495,38 @@ public static class PublicAuthEndpoints
     }
 
     /// <summary>
+    /// Funcionários do cliente para escolher no portal (PC compartilhado:
+    /// cada pessoa se identifica por chamado, nada fica salvo no PC).
+    /// E-mail mascarado: o front confirma o endereço na tela.
+    /// </summary>
+    private static async Task<IResult> PublicEmployeesAsync(
+        string? code, VisoHelpDbContext db, TenantContext tenantContext, CancellationToken ct)
+    {
+        if (NormalizePublicCode(code).Length == 0)
+            return Validation.BadRequest("Código obrigatório.");
+        var (client, blocked) = await ResolveClientByCodeAsync(db, tenantContext, code, ct);
+        if (blocked is not null) return blocked;
+        if (client is null)
+            return Validation.NotFound("Código inválido.");
+        var rows = await db.ClientEmployees.AsNoTracking()
+            .Where(e => e.ClientId == client.Id)
+            .OrderBy(e => e.Name)
+            .Take(500)
+            .Select(e => new { e.Id, e.Name, e.Department, e.Role, e.Email })
+            .ToListAsync(ct);
+        return Results.Ok(rows.Select(e => new PublicEmployeeDto(
+            e.Id, e.Name, e.Department, e.Role,
+            e.Email == null ? null : MaskEmail(e.Email))).ToList());
+    }
+
+    private static string MaskEmail(string email)
+    {
+        var at = email.IndexOf('@');
+        if (at <= 1) return "***" + (at >= 0 ? email[at..] : "");
+        return email[..1] + "***" + email[at..];
+    }
+
+    /// <summary>
     /// Emite o token do solicitante e envia ao e-mail dele. Resposta sempre
     /// generica (nao revela se o e-mail existe). Em Development devolve o
     /// token para teste local (mesmo padrao do devResetToken).
@@ -629,7 +665,13 @@ public static class PublicAuthEndpoints
             var existing = await db.IdempotencyRecords.AsNoTracking()
                 .FirstOrDefaultAsync(r => r.Scope == idemScope && r.Key == idempotencyKey, ct);
             if (existing is not null)
-                return Results.Created($"/api/v1/public/tickets/{existing.ResourceId}", new { id = existing.ResourceId });
+            {
+                var existingProtocol = await db.Tickets.AsNoTracking()
+                    .Where(t => t.Id == existing.ResourceId)
+                    .Select(t => t.ProtocolNumber).FirstOrDefaultAsync(ct);
+                return Results.Created($"/api/v1/public/tickets/{existing.ResourceId}",
+                    new { id = existing.ResourceId, protocol = TicketProtocol.Format(existingProtocol) });
+            }
         }
 
         Guid? deviceId = null;
@@ -647,6 +689,17 @@ public static class PublicAuthEndpoints
                 deviceId = dev.Id;
         }
 
+        // Funcionário escolhido na lista manda nos dados do solicitante
+        // (divergência do payload é ignorada); pessoa nova cadastra na hora.
+        ClientEmployee? chosenEmployee = null;
+        if (body.RequesterEmployeeId is { } employeeId)
+        {
+            chosenEmployee = await db.ClientEmployees.AsNoTracking()
+                .FirstOrDefaultAsync(e => e.Id == employeeId && e.ClientId == client.Id, ct);
+            if (chosenEmployee is null)
+                return Validation.BadRequest("Funcionário inválido para este cliente.");
+        }
+
         var now = DateTimeOffset.UtcNow;
         var ticket = new Ticket
         {
@@ -658,18 +711,29 @@ public static class PublicAuthEndpoints
             Status = "open",
             ClientId = client.Id,
             DeviceId = deviceId,
-            RequesterName = body.RequesterName!.Trim(),
-            RequesterEmail = body.RequesterEmail!.Trim(),
-            RequesterPhone = string.IsNullOrWhiteSpace(body.RequesterPhone) ? null : body.RequesterPhone.Trim(),
-            RequesterDepartment = string.IsNullOrWhiteSpace(body.RequesterDepartment) ? null : body.RequesterDepartment.Trim(),
-            RequesterRole = string.IsNullOrWhiteSpace(body.RequesterRole) ? null : body.RequesterRole.Trim(),
+            RequesterEmployeeId = chosenEmployee?.Id,
+            RequesterName = chosenEmployee?.Name ?? body.RequesterName!.Trim(),
+            // E-mail confirmado na tela vale (cadastro pode estar sem e-mail);
+            // sem confirmação, usa o do cadastro.
+            RequesterEmail = !string.IsNullOrWhiteSpace(body.RequesterEmail)
+                ? body.RequesterEmail.Trim() : chosenEmployee?.Email,
+            RequesterPhone = chosenEmployee?.Phone ??
+                (string.IsNullOrWhiteSpace(body.RequesterPhone) ? null : body.RequesterPhone.Trim()),
+            RequesterDepartment = chosenEmployee?.Department ??
+                (string.IsNullOrWhiteSpace(body.RequesterDepartment) ? null : body.RequesterDepartment.Trim()),
+            RequesterRole = chosenEmployee?.Role ??
+                (string.IsNullOrWhiteSpace(body.RequesterRole) ? null : body.RequesterRole.Trim()),
             CreatedAt = now,
             UpdatedAt = now
         };
         await SlaService.ApplyDeadlinesAsync(db, ticket, ct);
+        await using var protocolTx = await TicketProtocol.AssignAsync(db, ticket, ct);
         db.Tickets.Add(ticket);
         TicketAudit.Add(db, ticket, "created", ticket.RequesterName, null, "Chamado aberto pelo portal.", "portal");
-        var knownRequester = await EnsureClientEmployeeFromPortalAsync(db, client, ticket, now, ct);
+        var knownRequester = chosenEmployee is not null ||
+            await EnsureClientEmployeeFromPortalAsync(db, client, ticket, now, ct);
+        if (chosenEmployee is not null && ticket.RequesterEmployeeId is null)
+            ticket.RequesterEmployeeId = chosenEmployee.Id;
         if (idempotencyKey.Length > 0)
             db.IdempotencyRecords.Add(new IdempotencyRecord
             {
@@ -689,9 +753,12 @@ public static class PublicAuthEndpoints
                 return Results.Created($"/api/v1/public/tickets/{existing.ResourceId}", new { id = existing.ResourceId });
             throw;
         }
+        if (protocolTx is not null)
+            await protocolTx.CommitAsync(ct);
         // E-mail p/ solicitante só se já conhecido ou via dispositivo: sem relay p/ endereço arbitrário.
         await notifications.TicketCreatedAsync(ticket, ct, notifyRequester: knownRequester || deviceId is not null);
-        return Results.Created($"/api/v1/public/tickets/{ticket.Id}", new { ticket.Id });
+        return Results.Created($"/api/v1/public/tickets/{ticket.Id}",
+            new { ticket.Id, protocol = TicketProtocol.Format(ticket.ProtocolNumber) });
     }
 
     /// <summary>
@@ -734,7 +801,8 @@ public static class PublicAuthEndpoints
         }
 
         var projected = query.OrderByDescending(t => t.UpdatedAt).ThenByDescending(t => t.Id)
-            .Select(t => new PublicMyTicketItemDto(t.Id, t.Title, t.Status, t.CreatedAt, t.UpdatedAt));
+            .Select(t => new PublicMyTicketItemDto(t.Id, t.Title, t.Status, t.CreatedAt, t.UpdatedAt,
+                t.ProtocolNumber > 0 ? "#" + t.ProtocolNumber : null));
         return await Pagination.ResultAsync(projected, page, pageSize, http, ct);
     }
 
@@ -818,7 +886,8 @@ public static class PublicAuthEndpoints
         return Results.Ok(new PublicTicketDetailForClientDto(
             ticket.Id, ticket.Title, ticket.ClientProvidedDescription, ticket.Status,
             ticket.Priority, ticket.RequesterName, ticket.CreatedAt, ticket.UpdatedAt, comments,
-            ticket.SlaResolutionDueAt, assigneeName));
+            ticket.SlaResolutionDueAt, assigneeName,
+            ticket.ProtocolNumber > 0 ? TicketProtocol.Format(ticket.ProtocolNumber) : null));
     }
 
     private static async Task<IResult> PublicTicketCommentFromClientAsync(
@@ -869,6 +938,73 @@ public static class PublicAuthEndpoints
         return Results.Created($"/api/v1/public/tickets/{id}", new { comment.Id });
     }
 
+    /// <summary>Reabrir pelo portal: mesma autorização de leitura (token ou agente dono).</summary>
+    private static async Task<IResult> PublicReopenTicketAsync(
+        Guid id, PublicReopenTicketRequest body, VisoHelpDbContext db,
+        TenantContext tenantContext, TicketNotifications notifications, CancellationToken ct)
+    {
+        if (NormalizePublicCode(body.PublicCode).Length == 0)
+            return Validation.BadRequest("Código público obrigatório.");
+        var (client, blocked) = await ResolveClientByCodeAsync(db, tenantContext, body.PublicCode, ct);
+        if (blocked is not null) return blocked;
+        if (client is null)
+            return Validation.BadRequest("Código inválido.");
+        var (device, requesterEmail, authError) = await ResolvePortalAuthAsync(
+            db, client, body.AgentKey, body.RequesterToken, body.DeviceSession, ct);
+        if (authError is not null)
+            return authError;
+        var ticket = await FindPortalTicketAsync(db, client, id, device, requesterEmail, tracking: true, ct);
+        if (ticket is null)
+            return Validation.NotFound("Chamado não encontrado.");
+        var author = string.IsNullOrWhiteSpace(ticket.RequesterName) ? "Cliente" : ticket.RequesterName.Trim();
+        var error = await TicketReopen.ApplyAsync(db, ticket, author, null, "portal",
+            DateTimeOffset.UtcNow, ct);
+        if (error is not null)
+            return Validation.BadRequest(error);
+        await db.SaveChangesAsync(ct);
+        await notifications.TicketUpdatedAsync(ticket,
+            "O cliente reabriu o chamado pelo portal.", notifyRequester: false, ct);
+        return Results.NoContent();
+    }
+
+    /// <summary>
+    /// E-mail de entrada (resposta do solicitante). Receptor externo (caixa
+    /// IMAP/MX) entrega JSON assinado com HMAC-SHA256 do corpo cru usando
+    /// Email:InboundSecret (header X-VisoHelp-Signature). Sem segredo
+    /// configurado, o endpoint fica desligado.
+    /// </summary>
+    private static async Task<IResult> InboundEmailAsync(
+        HttpContext http, IConfiguration config, InboundEmailProcessor processor, CancellationToken ct)
+    {
+        var secret = config["Email:InboundSecret"]?.Trim();
+        if (string.IsNullOrWhiteSpace(secret) || secret.Length < 16)
+            return Validation.NotFound("Recebimento de e-mail não configurado.");
+        using var ms = new MemoryStream();
+        await http.Request.Body.CopyToAsync(ms, ct);
+        var raw = ms.ToArray();
+        if (raw.Length == 0 || raw.Length > 1024 * 1024)
+            return Validation.BadRequest("Corpo inválido.");
+        if (!InboundEmailProcessor.SignatureOk(secret, raw,
+                http.Request.Headers["X-VisoHelp-Signature"].ToString()))
+            return Results.Unauthorized();
+        InboundEmailRequest? body;
+        try
+        {
+            body = JsonSerializer.Deserialize<InboundEmailRequest>(raw,
+                new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+        }
+        catch (JsonException)
+        {
+            return Validation.BadRequest("JSON inválido.");
+        }
+        if (body is null)
+            return Validation.BadRequest("JSON inválido.");
+        var result = await processor.ProcessAsync(body.MessageId, body.From, body.To,
+            body.Subject, body.TextBody, body.AutoSubmitted, body.Precedence, ct);
+        // 200 mesmo em rejeição de conteúdo: receptor não deve reentregar em loop.
+        return Results.Ok(new { result.Accepted, result.Status, result.Reason, result.TicketId });
+    }
+
     /// <summary>Portal nunca altera funcionário existente (sem autenticação); só cria se não existir. Devolve se já existia.</summary>
     private static async Task<bool> EnsureClientEmployeeFromPortalAsync(
         VisoHelpDbContext db, Client client, Ticket ticket, DateTimeOffset now, CancellationToken ct)
@@ -877,8 +1013,11 @@ public static class PublicAuthEndpoints
         var existing = await db.ClientEmployees.AsNoTracking().FirstOrDefaultAsync(e =>
             e.ClientId == client.Id && e.Email != null && e.Email.ToLower() == emailLower, ct);
         if (existing is not null)
+        {
+            ticket.RequesterEmployeeId ??= existing.Id;
             return true;
-        db.ClientEmployees.Add(new ClientEmployee
+        }
+        var created = new ClientEmployee
         {
             TenantId = client.TenantId,
             ClientId = client.Id,
@@ -890,7 +1029,9 @@ public static class PublicAuthEndpoints
             IsPrimary = false,
             CreatedAt = now,
             UpdatedAt = now
-        });
+        };
+        db.ClientEmployees.Add(created);
+        ticket.RequesterEmployeeId ??= created.Id;
         return false;
     }
 

@@ -27,6 +27,8 @@ public class VisoHelpFactory : WebApplicationFactory<Program>
         Environment.SetEnvironmentVariable("RateLimits__PublicPerMinute", "1000");
         Environment.SetEnvironmentVariable("RateLimits__ApiPerMinute", "10000");
         Environment.SetEnvironmentVariable("RateLimits__AgentPerMinute", "1000");
+        Environment.SetEnvironmentVariable("Email__ReplyDomain", "respostas.test");
+        Environment.SetEnvironmentVariable("Email__InboundSecret", "segredo-inbound-de-teste-123456");
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -47,7 +49,9 @@ public class VisoHelpFactory : WebApplicationFactory<Program>
                 ["RateLimits:AuthPerMinute"] = "1000",
                 ["RateLimits:PublicPerMinute"] = "1000",
                 ["RateLimits:ApiPerMinute"] = "10000",
-                ["RateLimits:AgentPerMinute"] = "1000"
+                ["RateLimits:AgentPerMinute"] = "1000",
+                ["Email:ReplyDomain"] = "respostas.test",
+                ["Email:InboundSecret"] = "segredo-inbound-de-teste-123456"
             });
         });
     }

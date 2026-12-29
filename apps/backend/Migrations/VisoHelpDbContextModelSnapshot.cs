@@ -577,6 +577,52 @@ namespace VisoHelp.Api.Migrations
                     b.ToTable("device_portal_tokens", (string)null);
                 });
 
+            modelBuilder.Entity("VisoHelp.Api.Domain.EmailInbound", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("MessageId")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)")
+                        .HasColumnName("message_id");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("reason");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("status");
+
+                    b.Property<string>("TenantId")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid?>("TicketId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("ticket_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MessageId")
+                        .IsUnique();
+
+                    b.ToTable("email_inbound", (string)null);
+                });
+
             modelBuilder.Entity("VisoHelp.Api.Domain.EmailOutbox", b =>
                 {
                     b.Property<Guid>("Id")
@@ -611,6 +657,11 @@ namespace VisoHelp.Api.Migrations
                     b.Property<DateTimeOffset>("NextAttemptAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("next_attempt_at");
+
+                    b.Property<string>("ReplyTo")
+                        .HasMaxLength(320)
+                        .HasColumnType("character varying(320)")
+                        .HasColumnName("reply_to");
 
                     b.Property<DateTimeOffset?>("SentAt")
                         .HasColumnType("timestamp with time zone")
@@ -1000,6 +1051,12 @@ namespace VisoHelp.Api.Migrations
                         .HasColumnType("character varying(200)")
                         .HasColumnName("name");
 
+                    b.Property<long>("NextTicketProtocol")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValue(1L)
+                        .HasColumnName("next_ticket_protocol");
+
                     b.Property<string>("Plan")
                         .IsRequired()
                         .HasMaxLength(50)
@@ -1083,6 +1140,10 @@ namespace VisoHelp.Api.Migrations
                         .HasColumnType("character varying(30)")
                         .HasColumnName("priority");
 
+                    b.Property<long>("ProtocolNumber")
+                        .HasColumnType("bigint")
+                        .HasColumnName("protocol_number");
+
                     b.Property<string>("RequesterDepartment")
                         .HasMaxLength(120)
                         .HasColumnType("character varying(120)")
@@ -1092,6 +1153,10 @@ namespace VisoHelp.Api.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)")
                         .HasColumnName("requester_email");
+
+                    b.Property<Guid?>("RequesterEmployeeId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("requester_employee_id");
 
                     b.Property<string>("RequesterName")
                         .HasMaxLength(200)
@@ -1164,6 +1229,11 @@ namespace VisoHelp.Api.Migrations
 
                     b.HasIndex("DeviceId");
 
+                    b.HasIndex("RequesterEmployeeId");
+
+                    b.HasIndex("TenantId", "ProtocolNumber")
+                        .IsUnique();
+
                     b.HasIndex("TenantId", "Status");
 
                     b.HasIndex("TenantId", "UpdatedAt");
@@ -1223,6 +1293,61 @@ namespace VisoHelp.Api.Migrations
                     b.HasIndex("TicketId");
 
                     b.ToTable("ticket_comments", (string)null);
+                });
+
+            modelBuilder.Entity("VisoHelp.Api.Domain.TicketEmailReplyToken", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("expires_at");
+
+                    b.Property<string>("RequesterEmail")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("requester_email");
+
+                    b.Property<DateTimeOffset?>("RevokedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("revoked_at");
+
+                    b.Property<string>("TenantId")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid>("TicketId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("ticket_id");
+
+                    b.Property<string>("TokenHash")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("token_hash");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TokenHash")
+                        .IsUnique();
+
+                    b.HasIndex("TicketId", "RequesterEmail");
+
+                    b.ToTable("ticket_email_reply_tokens", (string)null);
                 });
 
             modelBuilder.Entity("VisoHelp.Api.Domain.TicketEvent", b =>
@@ -1371,6 +1496,15 @@ namespace VisoHelp.Api.Migrations
                     b.Navigation("AuthorAnalyst");
 
                     b.Navigation("Ticket");
+                });
+
+            modelBuilder.Entity("VisoHelp.Api.Domain.TicketEmailReplyToken", b =>
+                {
+                    b.HasOne("VisoHelp.Api.Domain.Ticket", null)
+                        .WithMany()
+                        .HasForeignKey("TicketId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("VisoHelp.Api.Domain.TicketEvent", b =>

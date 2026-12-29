@@ -3,6 +3,8 @@ namespace VisoHelp.Api.Domain;
 public class Ticket
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    /// <summary>Protocolo humano sequencial por tenant (ex.: #1042).</summary>
+    public long ProtocolNumber { get; set; }
     public string TenantId { get; set; } = "default";
     public string Title { get; set; } = string.Empty;
     /// <summary>Relato do solicitante / cliente; nao pode ser alterado via API.</summary>
@@ -22,6 +24,8 @@ public class Ticket
     public string? RequesterDepartment { get; set; }
     /// <summary>Cargo do solicitante (portal publico).</summary>
     public string? RequesterRole { get; set; }
+    /// <summary>Funcionário do cliente vinculado como solicitante (portal/painel), quando conhecido.</summary>
+    public Guid? RequesterEmployeeId { get; set; }
     public string Status { get; set; } = "open";
     /// <summary>Primeiro comentario publico de analista (SLA de primeira resposta).</summary>
     public DateTimeOffset? FirstResponseAt { get; set; }
