@@ -68,6 +68,8 @@ if (string.IsNullOrWhiteSpace(connectionString))
 builder.Services.AddScoped<TenantContext>();
 builder.Services.AddScoped<IEmailSender, OutboxEmailSender>();
 builder.Services.AddHostedService<EmailOutboxWorker>();
+builder.Services.AddScoped<EmailReplyTokens>();
+builder.Services.AddScoped<InboundEmailProcessor>();
 builder.Services.AddScoped<TicketNotifications>();
 builder.Services.AddHostedService<SlaAlertWorker>();
 builder.Services.AddDbContext<VisoHelpDbContext>(options =>

@@ -179,7 +179,10 @@ public static class V1Endpoints
             if (!string.IsNullOrWhiteSpace(search))
             {
                 var term = search.Trim().ToLowerInvariant();
+                var protocolTerm = term.TrimStart('#');
+                var protocolNumber = long.TryParse(protocolTerm, out var pn) ? pn : -1L;
                 filtered = filtered.Where(t => t.Title.ToLower().Contains(term) ||
+                    (protocolNumber > 0 && t.ProtocolNumber == protocolNumber) ||
                     (t.RequesterName != null && t.RequesterName.ToLower().Contains(term)) ||
                     (t.RequesterEmail != null && t.RequesterEmail.ToLower().Contains(term)));
             }
@@ -200,7 +203,8 @@ public static class V1Endpoints
                          (t.ResolvedAt == null && t.SlaResolutionDueAt != null && t.SlaResolutionDueAt < now)),
                     t.Status != "resolved" && t.Status != "closed" &&
                         ((t.FirstResponseAt == null && t.SlaFirstResponseDueAt != null && t.SlaFirstResponseDueAt >= now && t.SlaFirstResponseDueAt <= riskLimit) ||
-                         (t.ResolvedAt == null && t.SlaResolutionDueAt != null && t.SlaResolutionDueAt >= now && t.SlaResolutionDueAt <= riskLimit))));
+                         (t.ResolvedAt == null && t.SlaResolutionDueAt != null && t.SlaResolutionDueAt >= now && t.SlaResolutionDueAt <= riskLimit)),
+                    t.ProtocolNumber > 0 ? "#" + t.ProtocolNumber : null));
             return await Pagination.ResultAsync(query, page, pageSize, http, ct);
         });
 
@@ -248,7 +252,9 @@ public static class V1Endpoints
                 ticket.SlaFirstResponseDueAt, ticket.SlaResolutionDueAt,
                 SlaService.IsFirstResponseBreached(ticket, now) || SlaService.IsResolutionBreached(ticket, now),
                 SlaService.IsAtRisk(ticket, now),
-                events));
+                events,
+                ticket.ProtocolNumber > 0 ? TicketProtocol.Format(ticket.ProtocolNumber) : null,
+                ticket.RequesterEmployeeId));
         });
 
         v1.MapGet("/tickets/{id:guid}/events", async (Guid id, int? page, int? pageSize, HttpContext http, VisoHelpDbContext db, CancellationToken ct) =>
@@ -308,7 +314,8 @@ public static class V1Endpoints
                 await notifications.TicketUpdatedAsync(ticket,
                     AuthHelperExtensions.IsServiceKey(user)
                         ? "Houve uma atualização no seu chamado."
-                        : "Nossa equipe respondeu no seu chamado.", notifyRequester: true, ct);
+                        : "Nossa equipe respondeu no seu chamado.", notifyRequester: true, ct,
+                    commentBody: comment.Body);
             return Results.Created($"/api/v1/tickets/{id}", new { comment.Id });
         });
 
@@ -320,7 +327,12 @@ public static class V1Endpoints
             var error = Validation.First(
                 Validation.Required(body.Title, "Título", 200),
                 Validation.Optional(body.ClientMessage, "Mensagem do cliente", 4000),
-                Validation.Optional(internalNotes, "Notas internas", 4000));
+                Validation.Optional(internalNotes, "Notas internas", 4000),
+                Validation.Optional(body.RequesterName, "Nome do solicitante", 200),
+                string.IsNullOrWhiteSpace(body.RequesterEmail) ? null : Validation.Email(body.RequesterEmail, "E-mail do solicitante"),
+                Validation.Optional(body.RequesterPhone, "Telefone do solicitante", 50),
+                Validation.Optional(body.RequesterDepartment, "Setor do solicitante", 120),
+                Validation.Optional(body.RequesterRole, "Cargo do solicitante", 120));
             if (error is not null)
                 return Validation.BadRequest(error);
             if (body.ClientId is null || body.ClientId == Guid.Empty)
@@ -336,7 +348,13 @@ public static class V1Endpoints
                 var existing = await db.IdempotencyRecords.AsNoTracking()
                     .FirstOrDefaultAsync(r => r.Scope == idemScope && r.Key == idempotencyKey, ct);
                 if (existing is not null)
-                    return Results.Created($"/api/v1/tickets/{existing.ResourceId}", new { id = existing.ResourceId });
+                {
+                    var existingProtocol = await db.Tickets.AsNoTracking()
+                        .Where(t => t.Id == existing.ResourceId)
+                        .Select(t => t.ProtocolNumber).FirstOrDefaultAsync(ct);
+                    return Results.Created($"/api/v1/tickets/{existing.ResourceId}",
+                        new { id = existing.ResourceId, protocol = TicketProtocol.Format(existingProtocol) });
+                }
             }
 
             var client = await db.Clients.AsNoTracking().FirstOrDefaultAsync(c => c.Id == body.ClientId.Value, ct);
@@ -345,6 +363,17 @@ public static class V1Endpoints
             var deviceError = await ValidateDeviceAsync(db, body.DeviceId, client.Id, ct);
             if (deviceError is not null)
                 return Validation.BadRequest(deviceError);
+            if (body.AssigneeAnalystId is { } assigneeId &&
+                (assigneeId == Guid.Empty || !await db.Analysts.AnyAsync(a => a.Id == assigneeId, ct)))
+                return Validation.BadRequest("Analista responsável inválido.");
+            ClientEmployee? requesterEmployee = null;
+            if (body.RequesterEmployeeId is { } employeeId)
+            {
+                requesterEmployee = await db.ClientEmployees.AsNoTracking()
+                    .FirstOrDefaultAsync(e => e.Id == employeeId && e.ClientId == client.Id, ct);
+                if (requesterEmployee is null)
+                    return Validation.BadRequest("Funcionário solicitante inválido para este cliente.");
+            }
 
             var now = DateTimeOffset.UtcNow;
             var ticket = new Ticket
@@ -357,10 +386,19 @@ public static class V1Endpoints
                 Status = "open",
                 ClientId = client.Id,
                 DeviceId = body.DeviceId == Guid.Empty ? null : body.DeviceId,
+                AssigneeAnalystId = body.AssigneeAnalystId,
+                // Funcionário escolhido manda nos dados; senão, o digitado no painel.
+                RequesterEmployeeId = requesterEmployee?.Id,
+                RequesterName = requesterEmployee?.Name ?? NullIfBlank(body.RequesterName),
+                RequesterEmail = requesterEmployee?.Email ?? NullIfBlank(body.RequesterEmail),
+                RequesterPhone = requesterEmployee?.Phone ?? NullIfBlank(body.RequesterPhone),
+                RequesterDepartment = requesterEmployee?.Department ?? NullIfBlank(body.RequesterDepartment),
+                RequesterRole = requesterEmployee?.Role ?? NullIfBlank(body.RequesterRole),
                 CreatedAt = now,
                 UpdatedAt = now
             };
             await SlaService.ApplyDeadlinesAsync(db, ticket, ct);
+            await using var protocolTx = await TicketProtocol.AssignAsync(db, ticket, ct);
             db.Tickets.Add(ticket);
             TicketAudit.Add(db, ticket, "created", AuthHelperExtensions.ActorName(user),
                 AuthHelper.TryGetAnalystId(user, out var aid) && !AuthHelperExtensions.IsServiceKey(user) ? aid : null,
@@ -381,8 +419,11 @@ public static class V1Endpoints
                     return Results.Created($"/api/v1/tickets/{existing.ResourceId}", new { id = existing.ResourceId });
                 throw;
             }
+            if (protocolTx is not null)
+                await protocolTx.CommitAsync(ct);
             await notifications.TicketCreatedAsync(ticket, ct);
-            return Results.Created($"/api/v1/tickets/{ticket.Id}", new { ticket.Id });
+            return Results.Created($"/api/v1/tickets/{ticket.Id}",
+                new { ticket.Id, protocol = TicketProtocol.Format(ticket.ProtocolNumber) });
         });
 
         v1.MapPatch("/tickets/{id:guid}", async (
@@ -544,6 +585,74 @@ public static class V1Endpoints
                 await notifications.TicketUpdatedAsync(ticket,
                     $"O status do chamado mudou para {TicketNotifications.StatusPt(ticket.Status)}.", notifyRequester: true, ct);
             return Results.NoContent();
+        });
+
+
+        v1.MapPost("/tickets/{id:guid}/reopen", async (
+            Guid id, ClaimsPrincipal user, VisoHelpDbContext db,
+            TicketNotifications notifications, CancellationToken ct) =>
+        {
+            var ticket = await db.Tickets.FirstOrDefaultAsync(t => t.Id == id, ct);
+            if (ticket is null)
+                return Validation.NotFound("Chamado não encontrado.");
+            Guid? analystId = AuthHelper.TryGetAnalystId(user, out var aid) && !AuthHelperExtensions.IsServiceKey(user)
+                ? aid : null;
+            var error = await TicketReopen.ApplyAsync(db, ticket,
+                AuthHelperExtensions.ActorName(user), analystId,
+                AuthHelperExtensions.ActorType(user), DateTimeOffset.UtcNow, ct);
+            if (error is not null)
+                return Validation.BadRequest(error);
+            await db.SaveChangesAsync(ct);
+            await notifications.TicketUpdatedAsync(ticket,
+                "Seu chamado foi reaberto e voltou para a fila da equipe.", notifyRequester: true, ct);
+            return Results.NoContent();
+        });
+
+        // Ranking gamificado: resolvidos no período por responsável, tempo
+        // médio de resolução e % dentro do SLA de resolução.
+        v1.MapGet("/reports/analyst-ranking", async (
+            string? period, HttpContext http, VisoHelpDbContext db, CancellationToken ct) =>
+        {
+            if (Pagination.RejectUnknownQuery(http, "period") is { } bad)
+                return bad;
+            var days = (period ?? "30d").Trim().ToLowerInvariant() switch
+            {
+                "7d" => 7,
+                "30d" => 30,
+                "90d" => 90,
+                _ => -1
+            };
+            if (days < 0)
+                return Validation.BadRequest("Período inválido. Use 7d, 30d ou 90d.");
+            var to = DateTimeOffset.UtcNow;
+            var from = to.AddDays(-days);
+            var resolved = await db.Tickets.AsNoTracking()
+                .Where(t => t.ResolvedAt != null && t.ResolvedAt >= from && t.ResolvedAt <= to &&
+                            t.AssigneeAnalystId != null)
+                .Select(t => new
+                {
+                    t.AssigneeAnalystId, t.CreatedAt, t.ResolvedAt, t.SlaResolutionDueAt, t.FirstResponseAt
+                })
+                .ToListAsync(ct);
+            var analysts = await db.Analysts.AsNoTracking()
+                .Select(a => new { a.Id, a.Name }).ToListAsync(ct);
+            var items = analysts.Select(a =>
+            {
+                var mine = resolved.Where(t => t.AssigneeAnalystId == a.Id).ToList();
+                var withSla = mine.Where(t => t.SlaResolutionDueAt != null).ToList();
+                return new AnalystRankingItemDto(
+                    a.Id, a.Name, mine.Count,
+                    mine.Count == 0 ? null
+                        : Math.Round(mine.Average(t => (t.ResolvedAt!.Value - t.CreatedAt).TotalMinutes), 1),
+                    withSla.Count == 0 ? null
+                        : Math.Round(100.0 * withSla.Count(t => t.ResolvedAt!.Value <= t.SlaResolutionDueAt!.Value) / withSla.Count, 1),
+                    mine.Count(t => t.FirstResponseAt != null));
+            })
+            .OrderByDescending(i => i.ResolvedCount)
+            .ThenBy(i => i.AvgResolutionMinutes ?? double.MaxValue)
+            .ThenBy(i => i.AnalystName)
+            .ToList();
+            return Results.Ok(new AnalystRankingDto($"{days}d", from, to, items));
         });
 
         admin.MapDelete("/tickets/{id:guid}", async (Guid id, ClaimsPrincipal user, HttpContext http, VisoHelpDbContext db, CancellationToken ct) =>
@@ -758,7 +867,8 @@ public static class V1Endpoints
                          (t.ResolvedAt == null && t.SlaResolutionDueAt != null && t.SlaResolutionDueAt < now)),
                     t.Status != "resolved" && t.Status != "closed" &&
                         ((t.FirstResponseAt == null && t.SlaFirstResponseDueAt != null && t.SlaFirstResponseDueAt >= now && t.SlaFirstResponseDueAt <= riskLimit) ||
-                         (t.ResolvedAt == null && t.SlaResolutionDueAt != null && t.SlaResolutionDueAt >= now && t.SlaResolutionDueAt <= riskLimit))))
+                         (t.ResolvedAt == null && t.SlaResolutionDueAt != null && t.SlaResolutionDueAt >= now && t.SlaResolutionDueAt <= riskLimit)),
+                    t.ProtocolNumber > 0 ? "#" + t.ProtocolNumber : null))
                 .ToListAsync(ct);
             var employees = await db.ClientEmployees.AsNoTracking()
                 .Where(e => e.ClientId == id)
@@ -1165,6 +1275,9 @@ public static class V1Endpoints
             return Results.NoContent();
         });
     }
+
+    private static string? NullIfBlank(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     /// <summary>DeviceId precisa existir no tenant e pertencer ao cliente do chamado.</summary>
     private static async Task<string?> ValidateDeviceAsync(

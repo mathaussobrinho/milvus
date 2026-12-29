@@ -34,6 +34,8 @@ public class VisoHelpDbContext(
     public DbSet<EmailOutbox> EmailOutbox => Set<EmailOutbox>();
     public DbSet<IdempotencyRecord> IdempotencyRecords => Set<IdempotencyRecord>();
     public DbSet<EmailVerificationToken> EmailVerificationTokens => Set<EmailVerificationToken>();
+    public DbSet<TicketEmailReplyToken> TicketEmailReplyTokens => Set<TicketEmailReplyToken>();
+    public DbSet<EmailInbound> EmailInbounds => Set<EmailInbound>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -112,6 +114,7 @@ public class VisoHelpDbContext(
             entity.ToTable("tickets");
             entity.HasKey(t => t.Id);
             entity.Property(t => t.Id).HasColumnName("id");
+            entity.Property(t => t.ProtocolNumber).HasColumnName("protocol_number");
             entity.Property(t => t.TenantId).HasColumnName("tenant_id").HasMaxLength(100).IsRequired();
             entity.Property(t => t.Title).HasColumnName("title").HasMaxLength(200).IsRequired();
             entity.Property(t => t.ClientProvidedDescription).HasColumnName("client_provided_description")
@@ -125,6 +128,7 @@ public class VisoHelpDbContext(
             entity.Property(t => t.RequesterPhone).HasColumnName("requester_phone").HasMaxLength(50);
             entity.Property(t => t.RequesterDepartment).HasColumnName("requester_department").HasMaxLength(120);
             entity.Property(t => t.RequesterRole).HasColumnName("requester_role").HasMaxLength(120);
+            entity.Property(t => t.RequesterEmployeeId).HasColumnName("requester_employee_id");
             entity.Property(t => t.Status).HasColumnName("status").HasMaxLength(30).IsRequired();
             entity.Property(t => t.Priority).HasColumnName("priority").HasMaxLength(30).IsRequired();
             entity.Property(t => t.CreatedAt).HasColumnName("created_at");
@@ -152,6 +156,8 @@ public class VisoHelpDbContext(
             entity.HasIndex(t => t.AssigneeAnalystId);
             entity.HasIndex(t => t.DeviceId);
             entity.HasIndex(t => new { t.TenantId, t.UpdatedAt });
+            entity.HasIndex(t => new { t.TenantId, t.ProtocolNumber }).IsUnique();
+            entity.HasIndex(t => t.RequesterEmployeeId);
         });
 
         modelBuilder.Entity<TicketComment>(entity =>
@@ -305,6 +311,7 @@ public class VisoHelpDbContext(
             entity.Property(t => t.BusinessStartHour).HasColumnName("business_start_hour");
             entity.Property(t => t.BusinessEndHour).HasColumnName("business_end_hour");
             entity.Property(t => t.BusinessDays).HasColumnName("business_days").HasMaxLength(30).IsRequired();
+            entity.Property(t => t.NextTicketProtocol).HasColumnName("next_ticket_protocol").HasDefaultValue(1L);
             entity.Property(t => t.CreatedAt).HasColumnName("created_at");
             entity.Property(t => t.UpdatedAt).HasColumnName("updated_at");
         });
@@ -402,6 +409,7 @@ public class VisoHelpDbContext(
             entity.Property(x => x.To).HasColumnName("to_email").HasMaxLength(200).IsRequired();
             entity.Property(x => x.Subject).HasColumnName("subject").HasMaxLength(300).IsRequired();
             entity.Property(x => x.Body).HasColumnName("body").HasMaxLength(10000).IsRequired();
+            entity.Property(x => x.ReplyTo).HasColumnName("reply_to").HasMaxLength(320);
             entity.Property(x => x.Status).HasColumnName("status").HasMaxLength(20).IsRequired();
             entity.Property(x => x.Attempts).HasColumnName("attempts");
             entity.Property(x => x.NextAttemptAt).HasColumnName("next_attempt_at");
@@ -440,6 +448,39 @@ public class VisoHelpDbContext(
             entity.HasIndex(x => x.TokenHash);
         });
 
+        modelBuilder.Entity<TicketEmailReplyToken>(entity =>
+        {
+            entity.ToTable("ticket_email_reply_tokens");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Id).HasColumnName("id");
+            entity.Property(x => x.TenantId).HasColumnName("tenant_id").HasMaxLength(100).IsRequired();
+            entity.Property(x => x.TicketId).HasColumnName("ticket_id");
+            entity.Property(x => x.RequesterEmail).HasColumnName("requester_email").HasMaxLength(200).IsRequired();
+            entity.Property(x => x.TokenHash).HasColumnName("token_hash").HasMaxLength(100).IsRequired();
+            entity.Property(x => x.ExpiresAt).HasColumnName("expires_at");
+            entity.Property(x => x.RevokedAt).HasColumnName("revoked_at");
+            entity.Property(x => x.CreatedAt).HasColumnName("created_at");
+            entity.Property(x => x.UpdatedAt).HasColumnName("updated_at");
+            entity.HasIndex(x => x.TokenHash).IsUnique();
+            entity.HasIndex(x => new { x.TicketId, x.RequesterEmail });
+            entity.HasOne<Ticket>().WithMany().HasForeignKey(x => x.TicketId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<EmailInbound>(entity =>
+        {
+            entity.ToTable("email_inbound");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Id).HasColumnName("id");
+            entity.Property(x => x.TenantId).HasColumnName("tenant_id").HasMaxLength(100).IsRequired();
+            entity.Property(x => x.MessageId).HasColumnName("message_id").HasMaxLength(300).IsRequired();
+            entity.Property(x => x.TicketId).HasColumnName("ticket_id");
+            entity.Property(x => x.Status).HasColumnName("status").HasMaxLength(20).IsRequired();
+            entity.Property(x => x.Reason).HasColumnName("reason").HasMaxLength(200);
+            entity.Property(x => x.CreatedAt).HasColumnName("created_at");
+            entity.HasIndex(x => x.MessageId).IsUnique();
+        });
+
         // Concorrência otimista no Postgres (xmin); Sqlite de teste não tem.
         if (Database.ProviderName?.Contains("Npgsql", StringComparison.OrdinalIgnoreCase) == true)
         {
@@ -466,6 +507,8 @@ public class VisoHelpDbContext(
         modelBuilder.Entity<RequesterAccessToken>().HasQueryFilter(e => TenantBypass || e.TenantId == CurrentTenantId);
         modelBuilder.Entity<AdminAuditLog>().HasQueryFilter(e => TenantBypass || e.TenantId == CurrentTenantId);
         modelBuilder.Entity<EmailVerificationToken>().HasQueryFilter(e => TenantBypass || e.TenantId == CurrentTenantId);
+        modelBuilder.Entity<TicketEmailReplyToken>().HasQueryFilter(e => TenantBypass || e.TenantId == CurrentTenantId);
+        modelBuilder.Entity<EmailInbound>().HasQueryFilter(e => TenantBypass || e.TenantId == CurrentTenantId);
         // EmailOutbox/IdempotencyRecord: sem filtro (worker/escopo próprio), nunca expostos por API.
     }
 }

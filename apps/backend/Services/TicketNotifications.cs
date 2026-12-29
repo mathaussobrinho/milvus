@@ -5,9 +5,20 @@ using VisoHelp.Api.Domain;
 namespace VisoHelp.Api.Services;
 
 /// <summary>Notificações por e-mail do chamado (via outbox; nunca quebra o fluxo).</summary>
-public class TicketNotifications(VisoHelpDbContext db, IEmailSender email)
+public class TicketNotifications(VisoHelpDbContext db, IEmailSender email, EmailReplyTokens replyTokens)
 {
     private string AppUrl => Environment.GetEnvironmentVariable("APP_PUBLIC_URL")?.TrimEnd('/') ?? "";
+
+    private static string Proto(Ticket ticket) =>
+        ticket.ProtocolNumber > 0 ? $" [{TicketProtocol.Format(ticket.ProtocolNumber)}]" : "";
+
+    private async Task<(string Hint, string? ReplyTo)> ReplyHintAsync(Ticket ticket, CancellationToken ct)
+    {
+        var replyTo = await replyTokens.ReplyToForAsync(ticket, ct);
+        return replyTo is null
+            ? ("", null)
+            : ("\n\nResponda a este e-mail para comentar no chamado (escreva acima desta linha).", replyTo);
+    }
 
     public static string StatusPt(string status) => status switch
     {
@@ -40,36 +51,39 @@ public class TicketNotifications(VisoHelpDbContext db, IEmailSender email)
                 var local = TimeZoneInfo.ConvertTime(due, SlaService.ResolveTimeZone(tenant?.TimeZoneId));
                 dueText = $"\nPrazo de resolução (SLA): {local:dd/MM/yyyy HH:mm}.";
             }
+            var (hint, replyTo) = await ReplyHintAsync(ticket, ct);
             await email.SendAsync(ticket.RequesterEmail,
-                $"Chamado aberto: {ticket.Title}",
-                $"Olá{FirstName(ticket.RequesterName)},\n\nSeu chamado \"{ticket.Title}\" foi aberto e nossa equipe já foi avisada." +
-                dueText + PortalHint(), ct,
-                dedupeKey: $"ticket-created-requester:{ticket.Id}", tenantId: ticket.TenantId);
+                $"Chamado aberto{Proto(ticket)}: {ticket.Title}",
+                $"Olá{FirstName(ticket.RequesterName)},\n\nSeu chamado {TicketProtocol.Format(ticket.ProtocolNumber)} \"{ticket.Title}\" foi aberto e nossa equipe já foi avisada." +
+                dueText + hint + PortalHint(), ct,
+                dedupeKey: $"ticket-created-requester:{ticket.Id}", tenantId: ticket.TenantId, replyTo: replyTo);
         }
         foreach (var to in await TeamRecipientsAsync(ticket, ct))
         {
             await email.SendAsync(to,
-                $"Novo chamado: {ticket.Title}",
+                $"Novo chamado{Proto(ticket)}: {ticket.Title}",
                 $"Um novo chamado foi aberto: \"{ticket.Title}\" (prioridade {PriorityPt(ticket.Priority)})." +
                 (string.IsNullOrWhiteSpace(ticket.RequesterName) ? "" : $"\nSolicitante: {ticket.RequesterName} <{ticket.RequesterEmail}>."), ct,
                 dedupeKey: $"ticket-created-team:{ticket.Id}:{to.ToLowerInvariant()}", tenantId: ticket.TenantId);
         }
     }
 
-    public async Task TicketUpdatedAsync(Ticket ticket, string what, bool notifyRequester, CancellationToken ct = default)
+    public async Task TicketUpdatedAsync(Ticket ticket, string what, bool notifyRequester, CancellationToken ct = default, string? commentBody = null)
     {
         var stamp = ticket.UpdatedAt.UtcTicks;
         if (notifyRequester && !string.IsNullOrWhiteSpace(ticket.RequesterEmail))
         {
+            var (hint, replyTo) = await ReplyHintAsync(ticket, ct);
+            var quoted = string.IsNullOrWhiteSpace(commentBody) ? "" : $"\n\n\"{commentBody.Trim()}\"";
             await email.SendAsync(ticket.RequesterEmail,
-                $"Atualização do chamado: {ticket.Title}",
-                $"Olá{FirstName(ticket.RequesterName)},\n\n{what}\nChamado: \"{ticket.Title}\" (status {StatusPt(ticket.Status)})." + PortalHint(), ct,
-                dedupeKey: $"ticket-updated-requester:{ticket.Id}:{stamp}", tenantId: ticket.TenantId);
+                $"Atualização do chamado{Proto(ticket)}: {ticket.Title}",
+                $"Olá{FirstName(ticket.RequesterName)},\n\n{what}{quoted}\nChamado {TicketProtocol.Format(ticket.ProtocolNumber)}: \"{ticket.Title}\" (status {StatusPt(ticket.Status)})." + hint + PortalHint(), ct,
+                dedupeKey: $"ticket-updated-requester:{ticket.Id}:{stamp}", tenantId: ticket.TenantId, replyTo: replyTo);
         }
         else if (!notifyRequester)
         {
             foreach (var to in await TeamRecipientsAsync(ticket, ct))
-                await email.SendAsync(to, $"Chamado atualizado: {ticket.Title}",
+                await email.SendAsync(to, $"Chamado atualizado{Proto(ticket)}: {ticket.Title}",
                     $"{what}\nChamado: \"{ticket.Title}\".", ct,
                     dedupeKey: $"ticket-updated-team:{ticket.Id}:{stamp}:{to.ToLowerInvariant()}", tenantId: ticket.TenantId);
         }
@@ -80,8 +94,8 @@ public class TicketNotifications(VisoHelpDbContext db, IEmailSender email)
         if (string.IsNullOrWhiteSpace(ticket.RequesterEmail))
             return;
         await email.SendAsync(ticket.RequesterEmail,
-            $"Chamado encerrado: {ticket.Title}",
-            $"Olá{FirstName(ticket.RequesterName)},\n\nSeu chamado \"{ticket.Title}\" foi {StatusPt(ticket.Status)}. Obrigado pelo contato." + PortalHint(), ct,
+            $"Chamado encerrado{Proto(ticket)}: {ticket.Title}",
+            $"Olá{FirstName(ticket.RequesterName)},\n\nSeu chamado {TicketProtocol.Format(ticket.ProtocolNumber)} \"{ticket.Title}\" foi {StatusPt(ticket.Status)}. Obrigado pelo contato. Se o problema voltar em até 7 dias, reabra pelo portal." + PortalHint(), ct,
             dedupeKey: $"ticket-closed:{ticket.Id}:{ticket.ResolvedAt?.UtcTicks}", tenantId: ticket.TenantId);
     }
 
@@ -96,7 +110,7 @@ public class TicketNotifications(VisoHelpDbContext db, IEmailSender email)
         foreach (var to in recipients)
         {
             queued |= await email.SendAsync(to,
-                $"SLA estourado ({kind}): {ticket.Title}",
+                $"SLA estourado ({kind}){Proto(ticket)}: {ticket.Title}",
                 $"O chamado \"{ticket.Title}\" estourou o SLA de {kind}. Prioridade {PriorityPt(ticket.Priority)}, status {StatusPt(ticket.Status)}.", ct,
                 dedupeKey: $"sla-breach:{ticket.Id}:{kind}:{due?.UtcTicks}:{to.ToLowerInvariant()}",
                 tenantId: ticket.TenantId);

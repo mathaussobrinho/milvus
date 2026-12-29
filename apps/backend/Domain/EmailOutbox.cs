@@ -8,6 +8,8 @@ public class EmailOutbox
     public string To { get; set; } = string.Empty;
     public string Subject { get; set; } = string.Empty;
     public string Body { get; set; } = string.Empty;
+    /// <summary>Reply-To específico da mensagem (token de resposta do chamado).</summary>
+    public string? ReplyTo { get; set; }
     /// <summary>pending | sent | failed</summary>
     public string Status { get; set; } = "pending";
     public int Attempts { get; set; }

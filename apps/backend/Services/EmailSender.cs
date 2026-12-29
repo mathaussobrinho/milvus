@@ -16,7 +16,7 @@ public interface IEmailSender
 {
     bool IsConfigured { get; }
     Task<bool> SendAsync(string to, string subject, string body, CancellationToken ct = default,
-        string? dedupeKey = null, string? tenantId = null);
+        string? dedupeKey = null, string? tenantId = null, string? replyTo = null);
 }
 
 public class OutboxEmailSender(
@@ -26,7 +26,7 @@ public class OutboxEmailSender(
     public bool IsConfigured => !string.IsNullOrWhiteSpace(configuration["Email:Host"]);
 
     public async Task<bool> SendAsync(string to, string subject, string body, CancellationToken ct = default,
-        string? dedupeKey = null, string? tenantId = null)
+        string? dedupeKey = null, string? tenantId = null, string? replyTo = null)
     {
         if (!IsConfigured || string.IsNullOrWhiteSpace(to))
         {
@@ -43,6 +43,7 @@ public class OutboxEmailSender(
             To = to.Trim(),
             Subject = cleanSubject,
             Body = body.Length > 10000 ? body[..10000] : body,
+            ReplyTo = string.IsNullOrWhiteSpace(replyTo) ? null : replyTo.Trim(),
             DedupeKey = dedupeKey,
             NextAttemptAt = DateTimeOffset.UtcNow,
             CreatedAt = DateTimeOffset.UtcNow
@@ -72,7 +73,7 @@ public class OutboxEmailSender(
 /// <summary>Transporte SMTP direto (usado só pelo worker da outbox).</summary>
 public static class SmtpTransport
 {
-    public static async Task SendAsync(IConfiguration configuration, string to, string subject, string body, CancellationToken ct)
+    public static async Task SendAsync(IConfiguration configuration, string to, string subject, string body, CancellationToken ct, string? replyTo = null)
     {
         var host = configuration["Email:Host"]?.Trim()
                    ?? throw new InvalidOperationException("Email:Host não configurado.");
@@ -91,9 +92,10 @@ public static class SmtpTransport
             Subject = OutboxEmailSender.SanitizeSubject(subject),
             Body = body
         };
-        var replyTo = configuration["Email:ReplyTo"]?.Trim();
-        if (!string.IsNullOrWhiteSpace(replyTo))
-            message.ReplyToList.Add(replyTo);
+        var effectiveReplyTo = string.IsNullOrWhiteSpace(replyTo)
+            ? configuration["Email:ReplyTo"]?.Trim() : replyTo.Trim();
+        if (!string.IsNullOrWhiteSpace(effectiveReplyTo))
+            message.ReplyToList.Add(effectiveReplyTo);
         using var client = new SmtpClient(host, port)
         {
             // SmtpClient.EnableSsl = STARTTLS (porta 587). TLS implícito (465)
@@ -146,7 +148,7 @@ public class EmailOutboxWorker(IServiceScopeFactory scopeFactory, IConfiguration
             await db.SaveChangesAsync(ct);
             try
             {
-                await SmtpTransport.SendAsync(configuration, mail.To, mail.Subject, mail.Body, ct);
+                await SmtpTransport.SendAsync(configuration, mail.To, mail.Subject, mail.Body, ct, mail.ReplyTo);
                 mail.Status = "sent";
                 mail.SentAt = DateTimeOffset.UtcNow;
                 mail.LastError = null;

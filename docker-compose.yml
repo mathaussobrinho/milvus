@@ -35,6 +35,8 @@ services:
       Email__Password: ${EMAIL_PASSWORD:-}
       Email__From: ${EMAIL_FROM:-}
       Email__EnableSsl: ${EMAIL_ENABLE_SSL:-true}
+      Email__ReplyDomain: ${EMAIL_REPLY_DOMAIN:-}
+      Email__InboundSecret: ${EMAIL_INBOUND_SECRET:-}
       APP_PUBLIC_URL: ${APP_PUBLIC_URL:-https://app.dizparo.com.br}
       Turnstile__SecretKey: ${TURNSTILE_SECRET_KEY:-}
     ports:

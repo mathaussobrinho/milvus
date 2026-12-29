@@ -76,7 +76,7 @@ public static class SlaService
     }
 
     /// <summary>Calcula e grava os prazos do chamado a partir da politica da prioridade.</summary>
-    public static async Task ApplyDeadlinesAsync(VisoHelpDbContext db, Ticket ticket, CancellationToken ct = default)
+    public static async Task ApplyDeadlinesAsync(VisoHelpDbContext db, Ticket ticket, CancellationToken ct = default, DateTimeOffset? resolutionFrom = null)
     {
         var tenant = await db.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Id == ticket.TenantId, ct)
                      ?? new Tenant { Id = ticket.TenantId };
@@ -87,7 +87,7 @@ public static class SlaService
             policy = SlaPolicy.DefaultsFor(ticket.TenantId).First(p => p.Priority == ticket.Priority);
         }
         var firstDue = AddBusinessMinutes(ticket.CreatedAt, policy.FirstResponseMinutes, tenant);
-        var resolutionDue = AddBusinessMinutes(ticket.CreatedAt, policy.ResolutionMinutes, tenant);
+        var resolutionDue = AddBusinessMinutes(resolutionFrom ?? ticket.CreatedAt, policy.ResolutionMinutes, tenant);
         // Prazo mudou (ex.: prioridade nova): rearma o alerta daquele prazo.
         if (ticket.SlaFirstResponseDueAt != firstDue)
             ticket.SlaFirstResponseAlertSentAt = null;

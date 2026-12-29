@@ -248,12 +248,12 @@ public static class AdminEndpoints
         string Fmt(DateTimeOffset? value) => value is { } v
             ? TimeZoneInfo.ConvertTime(v, tz).ToString("yyyy-MM-dd HH:mm:ss zzz") : "";
         var sb = new StringBuilder();
-        sb.AppendLine("id;titulo;status;prioridade;cliente;responsavel;solicitante;email_solicitante;aberto_em;primeira_resposta_em;resolvido_em;sla_resolucao_ate;sla_estourado");
+        sb.AppendLine("protocolo;id;titulo;status;prioridade;cliente;responsavel;solicitante;email_solicitante;aberto_em;primeira_resposta_em;resolvido_em;sla_resolucao_ate;sla_estourado");
         var now = DateTimeOffset.UtcNow;
         foreach (var ticket in tickets)
         {
             sb.AppendLine(string.Join(';',
-                Csv(ticket.Id.ToString()), Csv(ticket.Title), Csv(ticket.Status), Csv(ticket.Priority),
+                Csv(TicketProtocol.Format(ticket.ProtocolNumber)), Csv(ticket.Id.ToString()), Csv(ticket.Title), Csv(ticket.Status), Csv(ticket.Priority),
                 Csv(ticket.Client?.Name), Csv(ticket.AssigneeAnalyst?.Name), Csv(ticket.RequesterName), Csv(ticket.RequesterEmail),
                 Csv(Fmt(ticket.CreatedAt)), Csv(Fmt(ticket.FirstResponseAt)),
                 Csv(Fmt(ticket.ResolvedAt)), Csv(Fmt(ticket.SlaResolutionDueAt)),
@@ -294,7 +294,7 @@ public static class AdminEndpoints
         };
         foreach (var ticket in tickets)
         {
-            lines.AddRange(Wrap($"[{TicketNotifications.StatusPt(ticket.Status)}] ({TicketNotifications.PriorityPt(ticket.Priority)}) {ticket.Title}", 95));
+            lines.AddRange(Wrap($"{TicketProtocol.Format(ticket.ProtocolNumber)} [{TicketNotifications.StatusPt(ticket.Status)}] ({TicketNotifications.PriorityPt(ticket.Priority)}) {ticket.Title}", 95));
             var opened = TimeZoneInfo.ConvertTime(ticket.CreatedAt, tz);
             var detail = $"  Cliente: {ticket.Client?.Name ?? "-"} | Responsável: {ticket.AssigneeAnalyst?.Name ?? "-"} | Aberto: {opened:dd/MM/yyyy HH:mm}" +
                          (ticket.ResolvedAt is { } r

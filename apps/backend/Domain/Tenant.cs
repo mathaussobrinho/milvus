@@ -28,6 +28,8 @@ public class Tenant
     public int BusinessEndHour { get; set; } = 18;
     /// <summary>Dias uteis ISO (1=seg ... 7=dom), separados por virgula.</summary>
     public string BusinessDays { get; set; } = "1,2,3,4,5";
+    /// <summary>Próximo protocolo humano de chamado deste tenant.</summary>
+    public long NextTicketProtocol { get; set; } = 1;
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 

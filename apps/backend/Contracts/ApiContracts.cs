@@ -18,7 +18,8 @@ public record TicketListItemDto(
     DateTimeOffset? SlaFirstResponseDueAt = null,
     DateTimeOffset? SlaResolutionDueAt = null,
     bool SlaBreached = false,
-    bool SlaAtRisk = false);
+    bool SlaAtRisk = false,
+    string? Protocol = null);
 
 public record CreateTicketRequest(
     string Title,
@@ -28,7 +29,14 @@ public record CreateTicketRequest(
     Guid? ClientId,
     Guid? DeviceId,
     /// <summary>Alias aceito de InternalNotes (antes era descartado em silêncio).</summary>
-    string? Description = null);
+    string? Description = null,
+    string? RequesterName = null,
+    string? RequesterEmail = null,
+    string? RequesterPhone = null,
+    string? RequesterDepartment = null,
+    string? RequesterRole = null,
+    Guid? RequesterEmployeeId = null,
+    Guid? AssigneeAnalystId = null);
 
 public record PatchTicketRequest(
     string? Status,
@@ -125,7 +133,8 @@ public record PublicCreateTicketRequest(
     string? RequesterDepartment,
     string? RequesterRole,
     string? AgentKey,
-    string? CaptchaToken = null);
+    string? CaptchaToken = null,
+    Guid? RequesterEmployeeId = null);
 
 /// <summary>Perfil do solicitante para pre-preencher o portal (atalho com agentKey).</summary>
 public record PublicRequesterProfileDto(
@@ -141,7 +150,21 @@ public record PublicMyTicketItemDto(
     string Title,
     string Status,
     DateTimeOffset CreatedAt,
-    DateTimeOffset UpdatedAt);
+    DateTimeOffset UpdatedAt,
+    string? Protocol = null);
+
+/// <summary>Funcionário do cliente p/ escolher no portal (PC compartilhado).</summary>
+public record PublicEmployeeDto(
+    Guid Id,
+    string Name,
+    string? Department,
+    string? Role,
+    string? Email);
+
+public record PublicReopenTicketRequest(
+    string PublicCode,
+    string? AgentKey = null,
+    string? RequesterToken = null);
 
 public record PublicTicketCommentForClientDto(
     Guid Id,
@@ -161,7 +184,8 @@ public record PublicTicketDetailForClientDto(
     DateTimeOffset UpdatedAt,
     IReadOnlyList<PublicTicketCommentForClientDto> Comments,
     DateTimeOffset? SlaResolutionDueAt = null,
-    string? AssigneeName = null);
+    string? AssigneeName = null,
+    string? Protocol = null);
 
 /// <summary>Comentario publico: use <see cref="AgentKey"/> (atalho do agente) ou <see cref="RequesterEmail"/> (legado).</summary>
 public record PublicTicketCommentCreateRequest(
@@ -315,7 +339,9 @@ public record TicketDetailDto(
     DateTimeOffset? SlaResolutionDueAt = null,
     bool SlaBreached = false,
     bool SlaAtRisk = false,
-    IReadOnlyList<TicketEventDto>? Events = null);
+    IReadOnlyList<TicketEventDto>? Events = null,
+    string? Protocol = null,
+    Guid? RequesterEmployeeId = null);
 
 public record DeviceSummaryDto(
     Guid Id,
@@ -374,3 +400,30 @@ public record PatchTenantRequest(
 public record SlaPolicyDto(string Priority, int FirstResponseMinutes, int ResolutionMinutes);
 
 public record UpdateSlaPoliciesRequest(IReadOnlyList<SlaPolicyDto> Policies);
+
+public record AnalystRankingItemDto(
+    Guid AnalystId,
+    string AnalystName,
+    int ResolvedCount,
+    double? AvgResolutionMinutes,
+    double? SlaCompliancePercent,
+    int FirstResponseCount = 0);
+
+public record AnalystRankingDto(
+    string Period,
+    DateTimeOffset From,
+    DateTimeOffset To,
+    IReadOnlyList<AnalystRankingItemDto> Items);
+
+/// <summary>
+/// E-mail de entrada entregue por um receptor (webhook assinado): o corpo já
+/// vem extraído em texto; o token de resposta vai no endereço de destino.
+/// </summary>
+public record InboundEmailRequest(
+    string? MessageId,
+    string? From,
+    string? To,
+    string? Subject,
+    string? TextBody,
+    string? AutoSubmitted = null,
+    string? Precedence = null);
