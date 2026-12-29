@@ -1,5 +1,6 @@
 using System.Net.Http.Json;
 using System.Net.NetworkInformation;
+using System.Reflection;
 
 namespace VisoHelp.Agent;
 
@@ -93,15 +94,19 @@ public class Worker : BackgroundService
             var client = _httpFactory.CreateClient();
             client.Timeout = TimeSpan.FromSeconds(30);
 
+            var (ipAddress, macAddress) = GetPrimaryNetwork();
             var body = new Dictionary<string, object?>
             {
                 ["agentKey"] = _agentKey,
                 ["hostname"] = Environment.MachineName,
                 ["username"] = Environment.UserName,
-                ["operatingSystem"] = Environment.OSVersion.VersionString,
-                ["ipAddress"] = GetPrimaryIPv4(),
-                ["macAddress"] = GetPrimaryMac(),
-                ["clientName"] = clientName
+                ["operatingSystem"] = string.IsNullOrWhiteSpace(snap.OperatingSystem)
+                    ? Environment.OSVersion.VersionString
+                    : snap.OperatingSystem,
+                ["ipAddress"] = ipAddress,
+                ["macAddress"] = macAddress,
+                ["clientName"] = clientName,
+                ["agentVersion"] = AgentVersion()
             };
 
             if (!string.IsNullOrWhiteSpace(publicCode))
@@ -110,6 +115,10 @@ public class Worker : BackgroundService
                 body["totalRamMb"] = ramMb.Value;
             if (diskGb.HasValue)
                 body["totalDiskGb"] = diskGb.Value;
+            if (snap.FreeDiskGb.HasValue)
+                body["freeDiskGb"] = snap.FreeDiskGb.Value;
+            if (!string.IsNullOrWhiteSpace(snap.DiskSummary))
+                body["diskSummary"] = snap.DiskSummary;
             body["antivirusSummary"] = av;
             if (!string.IsNullOrWhiteSpace(cpu))
                 body["cpuSummary"] = cpu;
@@ -139,50 +148,71 @@ public class Worker : BackgroundService
         }
     }
 
-    private static string GetPrimaryIPv4()
+    private static string AgentVersion()
     {
-        try
-        {
-            foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
-            {
-                if (ni.OperationalStatus != OperationalStatus.Up)
-                    continue;
-                if (ni.NetworkInterfaceType == NetworkInterfaceType.Loopback)
-                    continue;
-                var ip = ni.GetIPProperties().UnicastAddresses
-                    .FirstOrDefault(a => a.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork);
-                if (ip != null)
-                    return ip.Address.ToString();
-            }
-        }
-        catch
-        {
-            /* ignore */
-        }
-
-        return "";
+        var asm = Assembly.GetExecutingAssembly();
+        var info = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        if (!string.IsNullOrWhiteSpace(info))
+            return info.Split('+')[0];
+        return asm.GetName().Version?.ToString(3) ?? "0.0.0";
     }
 
-    private static string GetPrimaryMac()
+    /// <summary>
+    /// IP e MAC da interface real da máquina (mesma interface pros dois).
+    /// Ignora link-local (169.254.x.x) e desprioriza adaptadores virtuais/VPN,
+    /// que antes venciam por aparecerem primeiro e sujavam o inventário.
+    /// </summary>
+    private static (string Ip, string Mac) GetPrimaryNetwork()
     {
         try
         {
+            var candidates = new List<(int Score, string Ip, string Mac)>();
             foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
             {
                 if (ni.OperationalStatus != OperationalStatus.Up)
                     continue;
                 if (ni.NetworkInterfaceType == NetworkInterfaceType.Loopback)
                     continue;
-                var mac = ni.GetPhysicalAddress().ToString();
-                if (mac.Length >= 12)
-                    return string.Join(":", Enumerable.Range(0, 6).Select(i => mac.Substring(i * 2, 2)));
+                var props = ni.GetIPProperties();
+                var ip = props.UnicastAddresses
+                    .Select(a => a.Address)
+                    .FirstOrDefault(a =>
+                        a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork &&
+                        !a.ToString().StartsWith("169.254.", StringComparison.Ordinal));
+                if (ip is null)
+                    continue;
+                var macRaw = ni.GetPhysicalAddress().ToString();
+                var mac = macRaw.Length >= 12
+                    ? string.Join(":", Enumerable.Range(0, 6).Select(i => macRaw.Substring(i * 2, 2)))
+                    : "";
+                var score = 0;
+                if (props.GatewayAddresses.Any(g =>
+                        g.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork &&
+                        !g.Address.ToString().StartsWith("169.254.", StringComparison.Ordinal)))
+                    score += 4;
+                if (ni.NetworkInterfaceType is NetworkInterfaceType.Ethernet
+                    or NetworkInterfaceType.Wireless80211)
+                    score += 2;
+                var desc = $"{ni.Name} {ni.Description}";
+                if (desc.Contains("Virtual", StringComparison.OrdinalIgnoreCase) ||
+                    desc.Contains("VMware", StringComparison.OrdinalIgnoreCase) ||
+                    desc.Contains("Hyper-V", StringComparison.OrdinalIgnoreCase) ||
+                    desc.Contains("Tailscale", StringComparison.OrdinalIgnoreCase) ||
+                    desc.Contains("VPN", StringComparison.OrdinalIgnoreCase) ||
+                    desc.Contains("Tunnel", StringComparison.OrdinalIgnoreCase))
+                    score -= 3;
+                candidates.Add((score, ip.ToString(), mac));
             }
+
+            var best = candidates.OrderByDescending(c => c.Score).FirstOrDefault();
+            if (best.Ip is not null)
+                return (best.Ip, best.Mac);
         }
         catch
         {
             /* ignore */
         }
 
-        return "";
+        return ("", "");
     }
 }

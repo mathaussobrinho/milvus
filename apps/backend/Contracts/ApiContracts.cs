@@ -62,7 +62,12 @@ public record DeviceListItemDto(
     string? CpuSummary,
     string? GpuSummary,
     DateTimeOffset? LastOsBootAt,
-    int? CpuTempC);
+    int? CpuTempC,
+    string? AgentVersion,
+    int? FreeDiskGb = null,
+    string? DiskSummary = null,
+    string AdoptionStatus = "active",
+    Guid? PossibleDuplicateOfDeviceId = null);
 
 public record DeviceDetailDto(
     Guid Id,
@@ -84,9 +89,14 @@ public record DeviceDetailDto(
     string? GpuSummary,
     DateTimeOffset? LastOsBootAt,
     int? CpuTempC,
+    string? AgentVersion,
     string? Notes,
     string AgentKey,
-    DateTimeOffset CreatedAt);
+    DateTimeOffset CreatedAt,
+    int? FreeDiskGb = null,
+    string? DiskSummary = null,
+    string AdoptionStatus = "active",
+    Guid? PossibleDuplicateOfDeviceId = null);
 
 public record PatchDeviceRequest(
     string? ClientName,
@@ -111,7 +121,16 @@ public record AgentSyncRequest(
     string? CpuSummary,
     string? GpuSummary,
     DateTimeOffset? LastOsBootAt,
-    int? CpuTempC);
+    int? CpuTempC,
+    string? AgentVersion = null,
+    int? FreeDiskGb = null,
+    string? DiskSummary = null);
+
+/// <summary>Troca do link de uso único do agente por sessão do portal do dispositivo.</summary>
+public record DevicePortalSessionRequest(string PublicCode, string DeviceToken);
+
+/// <summary>Aprovação de adoção em quarentena; MergeIntoDeviceId = fundir no dispositivo existente.</summary>
+public record ApproveAdoptionRequest(Guid? MergeIntoDeviceId = null);
 
 public record PublicClientByCodeDto(Guid Id, string Name, string PublicCode);
 
@@ -125,7 +144,8 @@ public record PublicCreateTicketRequest(
     string? RequesterDepartment,
     string? RequesterRole,
     string? AgentKey,
-    string? CaptchaToken = null);
+    string? CaptchaToken = null,
+    string? DeviceSession = null);
 
 /// <summary>Perfil do solicitante para pre-preencher o portal (atalho com agentKey).</summary>
 public record PublicRequesterProfileDto(
@@ -169,7 +189,8 @@ public record PublicTicketCommentCreateRequest(
     string Body,
     string? AgentKey,
     string? RequesterEmail,
-    string? RequesterToken = null);
+    string? RequesterToken = null,
+    string? DeviceSession = null);
 
 public record ClientListItemDto(
     Guid Id,

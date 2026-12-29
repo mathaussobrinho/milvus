@@ -24,7 +24,113 @@ import { getApiBase } from "./api-base";
 export type PortalAuth = {
   agentKey: string;
   requesterToken: string | null;
+  /** Sessão do dispositivo (atalho do agente), vale 2h só nesta aba. */
+  deviceSession?: string | null;
 };
+
+export type StoredDeviceSession = {
+  session: string;
+  hostname: string;
+  expiresAt: number;
+};
+
+export function deviceSessionKey(publicCode: string) {
+  return `visohelp_device_session_${publicCode.trim().toUpperCase()}`;
+}
+
+export function loadDeviceSession(
+  publicCode: string,
+): StoredDeviceSession | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = sessionStorage.getItem(deviceSessionKey(publicCode));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StoredDeviceSession>;
+    if (
+      typeof parsed.session !== "string" ||
+      !parsed.session ||
+      typeof parsed.expiresAt !== "number" ||
+      parsed.expiresAt <= Date.now()
+    ) {
+      sessionStorage.removeItem(deviceSessionKey(publicCode));
+      return null;
+    }
+    return {
+      session: parsed.session,
+      hostname: typeof parsed.hostname === "string" ? parsed.hostname : "",
+      expiresAt: parsed.expiresAt,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveDeviceSession(
+  publicCode: string,
+  session: string,
+  hostname: string,
+  expiresAtIso: string,
+): StoredDeviceSession {
+  const stored: StoredDeviceSession = {
+    session,
+    hostname,
+    expiresAt: Date.parse(expiresAtIso) || Date.now() + 2 * 60 * 60 * 1000,
+  };
+  try {
+    sessionStorage.setItem(deviceSessionKey(publicCode), JSON.stringify(stored));
+  } catch {
+    /* ignore */
+  }
+  return stored;
+}
+
+export function clearDeviceSession(publicCode: string) {
+  try {
+    sessionStorage.removeItem(deviceSessionKey(publicCode));
+  } catch {
+    /* ignore */
+  }
+}
+
+/**
+ * Troca o token de uso único do atalho (#deviceToken=, fragmento) por uma
+ * sessão do dispositivo. A chave longa do agente nunca vem ao navegador e
+ * nenhum nome de pessoa é salvo no PC.
+ */
+export async function exchangeDeviceToken(
+  publicCode: string,
+  deviceToken: string,
+): Promise<StoredDeviceSession | null> {
+  try {
+    const res = await fetch(
+      `${getApiBase()}/api/v1/public/device-portal-session`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          publicCode: publicCode.trim().toUpperCase(),
+          deviceToken,
+        }),
+      },
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      deviceSession?: unknown;
+      hostname?: unknown;
+      expiresAt?: unknown;
+    };
+    if (typeof data.deviceSession !== "string" || !data.deviceSession)
+      return null;
+    return saveDeviceSession(
+      publicCode,
+      data.deviceSession,
+      typeof data.hostname === "string" ? data.hostname : "",
+      typeof data.expiresAt === "string" ? data.expiresAt : "",
+    );
+  } catch {
+    return null;
+  }
+}
 
 export type StoredRequesterAccess = {
   token: string;
@@ -159,6 +265,8 @@ export function portalAuthParams(publicCode: string): URLSearchParams {
 export function portalAuthHeaders(auth: PortalAuth): Record<string, string> {
   const headers: Record<string, string> = {};
   if (auth.agentKey.trim()) headers["X-Agent-Key"] = auth.agentKey.trim();
+  if (auth.deviceSession?.trim())
+    headers["X-Device-Session"] = auth.deviceSession.trim();
   if (auth.requesterToken?.trim())
     headers["X-Requester-Token"] = auth.requesterToken.trim();
   return headers;

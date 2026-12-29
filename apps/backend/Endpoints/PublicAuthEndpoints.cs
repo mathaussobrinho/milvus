@@ -25,6 +25,8 @@ public static class PublicAuthEndpoints
         pub.MapGet("/public/tickets/{id:guid}", PublicTicketDetailForClientAsync).RequireRateLimiting("public");
         pub.MapPost("/public/tickets/{id:guid}/comments", PublicTicketCommentFromClientAsync).RequireRateLimiting("public");
         pub.MapPost("/agent/sync", AgentSyncAsync).RequireRateLimiting("agent");
+        pub.MapPost("/agent/portal-link", AgentPortalLinkAsync).RequireRateLimiting("agent");
+        pub.MapPost("/public/device-portal-session", DevicePortalSessionAsync).RequireRateLimiting("public");
     }
 
     private static string NormalizePublicCode(string? code) =>
@@ -440,21 +442,40 @@ public static class PublicAuthEndpoints
     }
 
     /// <summary>Credencial do portal só em header (query vai pra log de proxy).</summary>
-    private static (string? AgentKey, string? RequesterToken, IResult? Error) PortalCredentials(HttpContext http)
+    private static (string? AgentKey, string? RequesterToken, string? DeviceSession, IResult? Error) PortalCredentials(HttpContext http)
     {
-        if (http.Request.Query.ContainsKey("agentKey") || http.Request.Query.ContainsKey("requesterToken"))
-            return (null, null, Validation.BadRequest(
-                "Envie a credencial do portal nos headers X-Agent-Key / X-Requester-Token, não na URL."));
+        if (http.Request.Query.ContainsKey("agentKey") || http.Request.Query.ContainsKey("requesterToken") ||
+            http.Request.Query.ContainsKey("deviceSession") || http.Request.Query.ContainsKey("deviceToken"))
+            return (null, null, null, Validation.BadRequest(
+                "Envie a credencial do portal nos headers X-Agent-Key / X-Requester-Token / X-Device-Session, não na URL."));
         var agentKey = http.Request.Headers["X-Agent-Key"].ToString().Trim();
         var token = http.Request.Headers["X-Requester-Token"].ToString().Trim();
-        return (agentKey.Length > 0 ? agentKey : null, token.Length > 0 ? token : null, null);
+        var session = http.Request.Headers["X-Device-Session"].ToString().Trim();
+        return (agentKey.Length > 0 ? agentKey : null,
+            token.Length > 0 ? token : null,
+            session.Length > 0 ? session : null, null);
     }
 
+    /// <summary>Dispositivo p/ portal: só ativo (quarentena não abre chamado nem lê chamados).</summary>
     private static async Task<Device?> FindDeviceByAgentKeyAsync(
         VisoHelpDbContext db, string agentKey, CancellationToken ct)
     {
         var hash = SecretTokens.Hash(agentKey.Trim());
-        return await db.Devices.AsNoTracking().FirstOrDefaultAsync(d => d.AgentKeyHash == hash, ct);
+        return await db.Devices.AsNoTracking()
+            .FirstOrDefaultAsync(d => d.AgentKeyHash == hash && d.AdoptionStatus == "active", ct);
+    }
+
+    private static async Task<Device?> FindDeviceByPortalSessionAsync(
+        VisoHelpDbContext db, string session, CancellationToken ct)
+    {
+        var hash = SecretTokens.Hash(session.Trim());
+        var now = DateTimeOffset.UtcNow;
+        var row = await db.DevicePortalTokens.AsNoTracking()
+            .FirstOrDefaultAsync(t => t.Kind == "session" && t.TokenHash == hash && t.ExpiresAt > now, ct);
+        if (row is null)
+            return null;
+        return await db.Devices.AsNoTracking()
+            .FirstOrDefaultAsync(d => d.Id == row.DeviceId && d.AdoptionStatus == "active", ct);
     }
 
     private static async Task<IResult> ClientByCodeAsync(
@@ -547,17 +568,19 @@ public static class PublicAuthEndpoints
     {
         if (NormalizePublicCode(code).Length == 0)
             return Validation.BadRequest("Código obrigatório.");
-        var (agentKey, _, credError) = PortalCredentials(http);
+        var (agentKey, _, deviceSession, credError) = PortalCredentials(http);
         if (credError is not null) return credError;
-        if (string.IsNullOrWhiteSpace(agentKey))
-            return Validation.BadRequest("AgentKey obrigatório (header X-Agent-Key).");
+        if (string.IsNullOrWhiteSpace(agentKey) && string.IsNullOrWhiteSpace(deviceSession))
+            return Validation.BadRequest("Identificação do dispositivo obrigatória (abra pelo atalho VisoHelp).");
 
         var (client, blocked) = await ResolveClientByCodeAsync(db, tenantContext, code, ct);
         if (blocked is not null) return blocked;
         if (client is null)
             return Validation.BadRequest("Código inválido.");
 
-        var device = await FindDeviceByAgentKeyAsync(db, agentKey, ct);
+        var device = !string.IsNullOrWhiteSpace(deviceSession)
+            ? await FindDeviceByPortalSessionAsync(db, deviceSession, ct)
+            : await FindDeviceByAgentKeyAsync(db, agentKey!, ct);
         if (device is null || device.ClientId != client.Id)
             return Validation.BadRequest("Agente inválido ou não pertence a este cliente.");
 
@@ -611,7 +634,13 @@ public static class PublicAuthEndpoints
 
         Guid? deviceId = null;
         var agentKey = body.AgentKey?.Trim();
-        if (!string.IsNullOrEmpty(agentKey))
+        if (!string.IsNullOrWhiteSpace(body.DeviceSession))
+        {
+            var dev = await FindDeviceByPortalSessionAsync(db, body.DeviceSession, ct);
+            if (dev != null && dev.ClientId == client.Id)
+                deviceId = dev.Id;
+        }
+        else if (!string.IsNullOrEmpty(agentKey))
         {
             var dev = await FindDeviceByAgentKeyAsync(db, agentKey, ct);
             if (dev != null && dev.ClientId == client.Id)
@@ -676,7 +705,7 @@ public static class PublicAuthEndpoints
     {
         if (NormalizePublicCode(code).Length == 0)
             return Validation.BadRequest("Código obrigatório.");
-        var (agentKey, requesterToken, credError) = PortalCredentials(http);
+        var (agentKey, requesterToken, deviceSession, credError) = PortalCredentials(http);
         if (credError is not null) return credError;
         var (client, blocked) = await ResolveClientByCodeAsync(db, tenantContext, code, ct);
         if (blocked is not null) return blocked;
@@ -684,7 +713,7 @@ public static class PublicAuthEndpoints
             return Validation.BadRequest("Código inválido.");
 
         var (device, requesterEmail, authError) = await ResolvePortalAuthAsync(
-            db, client, agentKey, requesterToken, ct);
+            db, client, agentKey, requesterToken, deviceSession, ct);
         if (authError is not null)
             return authError;
 
@@ -710,11 +739,19 @@ public static class PublicAuthEndpoints
     }
 
     private static async Task<(Device? Device, string? RequesterEmail, IResult? Error)> ResolvePortalAuthAsync(
-        VisoHelpDbContext db, Client client, string? agentKey, string? requesterToken, CancellationToken ct)
+        VisoHelpDbContext db, Client client, string? agentKey, string? requesterToken,
+        string? deviceSession, CancellationToken ct)
     {
         Device? device = null;
+        if (!string.IsNullOrWhiteSpace(deviceSession))
+        {
+            device = await FindDeviceByPortalSessionAsync(db, deviceSession, ct);
+            if (device is null || device.ClientId != client.Id)
+                return (null, null, Validation.BadRequest(
+                    "Sessão do dispositivo expirada. Abra o chamado pelo atalho VisoHelp novamente."));
+        }
         var key = agentKey?.Trim() ?? "";
-        if (key.Length > 0)
+        if (device is null && key.Length > 0)
         {
             device = await FindDeviceByAgentKeyAsync(db, key, ct);
             if (device is null || device.ClientId != client.Id)
@@ -754,14 +791,14 @@ public static class PublicAuthEndpoints
     {
         if (NormalizePublicCode(code).Length == 0)
             return Validation.BadRequest("Código obrigatório.");
-        var (agentKey, requesterToken, credError) = PortalCredentials(http);
+        var (agentKey, requesterToken, deviceSession, credError) = PortalCredentials(http);
         if (credError is not null) return credError;
         var (client, blocked) = await ResolveClientByCodeAsync(db, tenantContext, code, ct);
         if (blocked is not null) return blocked;
         if (client is null)
             return Validation.BadRequest("Código inválido.");
 
-        var (device, requesterEmail, authError) = await ResolvePortalAuthAsync(db, client, agentKey, requesterToken, ct);
+        var (device, requesterEmail, authError) = await ResolvePortalAuthAsync(db, client, agentKey, requesterToken, deviceSession, ct);
         if (authError is not null)
             return authError;
 
@@ -800,7 +837,7 @@ public static class PublicAuthEndpoints
             return Validation.BadRequest("Código inválido.");
 
         var (device, requesterEmail, authError) = await ResolvePortalAuthAsync(
-            db, client, body.AgentKey, body.RequesterToken, ct);
+            db, client, body.AgentKey, body.RequesterToken, body.DeviceSession, ct);
         if (authError is not null)
             return authError;
 
@@ -873,7 +910,9 @@ public static class PublicAuthEndpoints
             Validation.Optional(body.ClientPublicCode, "Código público do cliente", 20),
             Validation.Optional(body.AntivirusSummary, "Antivírus", 200),
             Validation.Optional(body.CpuSummary, "CPU", 300),
-            Validation.Optional(body.GpuSummary, "GPU", 500));
+            Validation.Optional(body.GpuSummary, "GPU", 500),
+            Validation.Optional(body.DiskSummary, "Disco", 300),
+            Validation.Optional(body.AgentVersion, "Versão do agente", 40));
         if (error is not null)
             return Validation.BadRequest(error);
         // Ranges do inventário: valor absurdo é 400, não dado gravado.
@@ -881,6 +920,8 @@ public static class PublicAuthEndpoints
             return Validation.BadRequest("TotalRamMb fora do intervalo válido.");
         if (body.TotalDiskGb is < 0 or > 1_000_000)
             return Validation.BadRequest("TotalDiskGb fora do intervalo válido.");
+        if (body.FreeDiskGb is < 0 or > 1_000_000)
+            return Validation.BadRequest("FreeDiskGb fora do intervalo válido.");
         if (body.CpuTempC is < -50 or > 150)
             return Validation.BadRequest("CpuTempC fora do intervalo válido.");
         if (body.LastOsBootAt is { } boot && boot > DateTimeOffset.UtcNow.AddDays(1))
@@ -888,6 +929,11 @@ public static class PublicAuthEndpoints
         if (!string.IsNullOrWhiteSpace(body.IpAddress) &&
             !System.Net.IPAddress.TryParse(body.IpAddress.Trim(), out _))
             return Validation.BadRequest("IP inválido.");
+        // Link-local (169.254.x.x) é adaptador sem rede: nunca grava nem
+        // sobrescreve o IP real já conhecido (agente antigo mandava isso).
+        var reportedIp = string.IsNullOrWhiteSpace(body.IpAddress) ? "" : body.IpAddress.Trim();
+        if (reportedIp.StartsWith("169.254.", StringComparison.Ordinal) || reportedIp == "0.0.0.0")
+            reportedIp = "";
         var mac = string.IsNullOrWhiteSpace(body.MacAddress) ? "" : body.MacAddress.Trim();
         var macNorm = NormalizeMacForCompare(mac);
         if (mac.Length > 0 && (macNorm.Length != 12 || !macNorm.All(Uri.IsHexDigit)))
@@ -933,8 +979,34 @@ public static class PublicAuthEndpoints
             if (TenantAccess.BlockedResult(tenant, now) is { } blockedNew)
                 return blockedNew;
             tenantContext.SetTenant(linkedClient.TenantId);
+            // Quarentena anti-duplicado (reinstalação/perfil novo sem a chave
+            // antiga): MAC igual ao de dispositivo ativo do mesmo cliente NÃO
+            // adota nem sequestra — nasce "pending" até o Admin fundir/aprovar
+            // no painel. MAC é só sinal p/ humano, nunca credencial.
+            Guid? duplicateOf = null;
+            var siblings = await db.Devices.AsNoTracking()
+                .Where(d => d.ClientId == linkedClient.Id && d.AdoptionStatus == "active")
+                .Select(d => new { d.Id, d.MacAddress, d.Hostname })
+                .ToListAsync(ct);
+            foreach (var sib in siblings)
+            {
+                var sibMac = NormalizeMacForCompare(sib.MacAddress);
+                if (macNorm.Length == 12 && sibMac == macNorm)
+                {
+                    duplicateOf = sib.Id;
+                    break;
+                }
+                if (macNorm.Length == 0 && sibMac.Length == 0 &&
+                    string.Equals(sib.Hostname.Trim(), body.Hostname.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    duplicateOf = sib.Id;
+                    break;
+                }
+            }
             device = new Device
             {
+                AdoptionStatus = duplicateOf.HasValue ? "pending" : "active",
+                PossibleDuplicateOfDeviceId = duplicateOf,
                 AgentKeyHash = keyHash,
                 TenantId = linkedClient.TenantId,
                 ClientId = linkedClient.Id,
@@ -942,7 +1014,7 @@ public static class PublicAuthEndpoints
                 Hostname = body.Hostname.Trim(),
                 OperatingSystem = string.IsNullOrWhiteSpace(body.OperatingSystem) ? "Desconhecido" : body.OperatingSystem.Trim(),
                 Username = string.IsNullOrWhiteSpace(body.Username) ? "" : body.Username.Trim(),
-                IpAddress = string.IsNullOrWhiteSpace(body.IpAddress) ? "" : body.IpAddress.Trim(),
+                IpAddress = reportedIp,
                 MacAddress = mac,
                 IsOnline = true,
                 LastSeenAt = now,
@@ -978,7 +1050,7 @@ public static class PublicAuthEndpoints
             device.Hostname = body.Hostname.Trim();
             if (!string.IsNullOrWhiteSpace(body.OperatingSystem)) device.OperatingSystem = body.OperatingSystem.Trim();
             if (!string.IsNullOrWhiteSpace(body.Username)) device.Username = body.Username.Trim();
-            if (!string.IsNullOrWhiteSpace(body.IpAddress)) device.IpAddress = body.IpAddress.Trim();
+            if (reportedIp.Length > 0) device.IpAddress = reportedIp;
             if (!string.IsNullOrWhiteSpace(mac)) device.MacAddress = mac;
             device.IsOnline = true;
             device.LastSeenAt = now;
@@ -995,13 +1067,113 @@ public static class PublicAuthEndpoints
             // Primeiro sync simultâneo com a mesma chave: conflito, não 500.
             return Validation.Conflict("Dispositivo já registrado com esta chave. Tente sincronizar novamente.");
         }
-        return Results.Ok(new { device.Id, syncedAt = now });
+        return Results.Ok(new { device.Id, syncedAt = now, adoptionStatus = device.AdoptionStatus });
+    }
+
+    /// <summary>
+    /// Atalho/bandeja do agente pede link de uso único p/ abrir o portal já
+    /// identificado pelo dispositivo. A chave longa do agente fica no PC:
+    /// o navegador recebe só token de 5 min (fragmento #) e depois sessão
+    /// de 2 h na aba. Nome de pessoa não é salvo no PC nem no navegador.
+    /// </summary>
+    private static async Task<IResult> AgentPortalLinkAsync(
+        HttpContext http, VisoHelpDbContext db, TenantContext tenantContext, CancellationToken ct)
+    {
+        var agentKey = http.Request.Headers["X-Agent-Key"].ToString().Trim();
+        if (agentKey.Length == 0)
+            return Validation.BadRequest("AgentKey obrigatório (header X-Agent-Key).");
+        tenantContext.BypassFilters();
+        var device = await FindDeviceByAgentKeyAsync(db, agentKey, ct);
+        if (device is null)
+            return Validation.BadRequest(
+                "Dispositivo não reconhecido ou aguardando aprovação no painel (reinstalação).");
+        var tenant = await db.Tenants.AsNoTracking().FirstOrDefaultAsync(x => x.Id == device.TenantId, ct);
+        if (TenantAccess.BlockedResult(tenant, DateTimeOffset.UtcNow) is { } blocked)
+            return blocked;
+        tenantContext.SetTenant(device.TenantId);
+        var now = DateTimeOffset.UtcNow;
+        // Um link vivo por dispositivo: pedir outro invalida o anterior.
+        await db.DevicePortalTokens
+            .Where(t => t.DeviceId == device.Id && t.Kind == "link" && t.UsedAt == null)
+            .ExecuteDeleteAsync(ct);
+        var raw = SecretTokens.NewToken();
+        db.DevicePortalTokens.Add(new DevicePortalToken
+        {
+            TenantId = device.TenantId,
+            DeviceId = device.Id,
+            Kind = "link",
+            TokenHash = SecretTokens.Hash(raw),
+            ExpiresAt = now.AddMinutes(5),
+            CreatedAt = now
+        });
+        await db.SaveChangesAsync(ct);
+        var publicCode = device.ClientId is { } cid
+            ? await db.Clients.AsNoTracking().Where(c => c.Id == cid)
+                .Select(c => c.PublicCode).FirstOrDefaultAsync(ct)
+            : null;
+        return Results.Ok(new
+        {
+            deviceToken = raw,
+            expiresAt = now.AddMinutes(5),
+            hostname = device.Hostname,
+            publicCode
+        });
+    }
+
+    /// <summary>Troca o link de uso único por sessão do portal do dispositivo (2 h, só na aba).</summary>
+    private static async Task<IResult> DevicePortalSessionAsync(
+        DevicePortalSessionRequest body, VisoHelpDbContext db, TenantContext tenantContext, CancellationToken ct)
+    {
+        if (NormalizePublicCode(body.PublicCode).Length == 0 ||
+            string.IsNullOrWhiteSpace(body.DeviceToken))
+            return Validation.BadRequest("Código e token do dispositivo obrigatórios.");
+        var (client, blocked) = await ResolveClientByCodeAsync(db, tenantContext, body.PublicCode, ct);
+        if (blocked is not null) return blocked;
+        if (client is null)
+            return Validation.BadRequest("Código inválido.");
+        var now = DateTimeOffset.UtcNow;
+        var hash = SecretTokens.Hash(body.DeviceToken.Trim());
+        var row = await db.DevicePortalTokens
+            .FirstOrDefaultAsync(t => t.Kind == "link" && t.TokenHash == hash &&
+                                      t.UsedAt == null && t.ExpiresAt > now, ct);
+        if (row is null)
+            return Validation.BadRequest("Link do dispositivo expirado. Abra pelo atalho VisoHelp novamente.");
+        var device = await db.Devices.AsNoTracking()
+            .FirstOrDefaultAsync(d => d.Id == row.DeviceId && d.AdoptionStatus == "active", ct);
+        if (device is null || device.ClientId != client.Id)
+            return Validation.BadRequest("Dispositivo não pertence a este cliente.");
+        // Consumo atômico: o mesmo link não troca duas vezes.
+        var consumed = await db.DevicePortalTokens
+            .Where(t => t.Id == row.Id && t.UsedAt == null)
+            .ExecuteUpdateAsync(u => u.SetProperty(t => t.UsedAt, now), ct);
+        if (consumed == 0)
+            return Validation.BadRequest("Link do dispositivo já utilizado. Abra pelo atalho VisoHelp novamente.");
+        var raw = SecretTokens.NewToken();
+        db.DevicePortalTokens.Add(new DevicePortalToken
+        {
+            TenantId = device.TenantId,
+            DeviceId = device.Id,
+            Kind = "session",
+            TokenHash = SecretTokens.Hash(raw),
+            ExpiresAt = now.AddHours(2),
+            CreatedAt = now
+        });
+        await db.SaveChangesAsync(ct);
+        return Results.Ok(new
+        {
+            deviceSession = raw,
+            expiresAt = now.AddHours(2),
+            hostname = device.Hostname
+        });
     }
 
     private static void ApplyInventory(Device device, AgentSyncRequest body)
     {
         if (body.TotalRamMb.HasValue) device.TotalRamMb = body.TotalRamMb;
         if (body.TotalDiskGb.HasValue) device.TotalDiskGb = body.TotalDiskGb;
+        if (body.FreeDiskGb.HasValue) device.FreeDiskGb = body.FreeDiskGb;
+        if (body.DiskSummary is not null)
+            device.DiskSummary = string.IsNullOrWhiteSpace(body.DiskSummary) ? null : body.DiskSummary.Trim();
         // Campo presente (mesmo vazio) limpa: antivírus removido não fica fantasma.
         if (body.AntivirusSummary is not null)
             device.AntivirusSummary = string.IsNullOrWhiteSpace(body.AntivirusSummary) ? null : body.AntivirusSummary.Trim();
@@ -1011,5 +1183,6 @@ public static class PublicAuthEndpoints
             device.GpuSummary = string.IsNullOrWhiteSpace(body.GpuSummary) ? null : body.GpuSummary.Trim();
         if (body.LastOsBootAt.HasValue) device.LastOsBootAt = body.LastOsBootAt;
         if (body.CpuTempC.HasValue) device.CpuTempC = body.CpuTempC;
+        if (!string.IsNullOrWhiteSpace(body.AgentVersion)) device.AgentVersion = body.AgentVersion.Trim();
     }
 }

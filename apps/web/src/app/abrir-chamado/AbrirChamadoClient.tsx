@@ -12,7 +12,10 @@ import { getApiBase } from "@/lib/api-base";
 import { showToast } from "@/lib/toast";
 import { clearVisoHelpPortalAgentBrowserData } from "@/lib/visohelp-portal-storage";
 import {
+  clearDeviceSession,
   clearRequesterAccess,
+  exchangeDeviceToken,
+  loadDeviceSession,
   isRequesterTokenError,
   loadRequesterAccess,
   portalAuthParams,
@@ -21,6 +24,7 @@ import {
   requestRequesterAccess,
   saveRequesterAccess,
   type PortalAuth,
+  type StoredDeviceSession,
   type StoredRequesterAccess,
 } from "@/lib/portal-access";
 import { unwrapPaged } from "@/lib/pagination";
@@ -161,6 +165,8 @@ export function AbrirChamadoClient() {
   const [firstTicketDone, setFirstTicketDone] = useState(false);
 
   const [access, setAccess] = useState<StoredRequesterAccess | null>(null);
+  const [deviceSession, setDeviceSession] =
+    useState<StoredDeviceSession | null>(null);
   const [accessEmail, setAccessEmail] = useState("");
   const [accessCode, setAccessCode] = useState("");
   const [accessStep, setAccessStep] = useState<"email" | "code">("email");
@@ -296,91 +302,62 @@ export function AbrirChamadoClient() {
   }, [publicCode, resetFromUrl, router]);
 
   /**
-   * URL so com ?key= sem agentKey, mas este browser ja tinha agente guardado (atalho com agente).
-   * Tipico: desinstalou o agente e abriu bookmark / link so com o codigo — limpa como novo inicio.
+   * Atalho novo: #deviceToken= (uso único, fragmento) vira sessão do
+   * dispositivo nesta aba. Legado: agentKey na URL não é mais salvo no
+   * navegador (localStorage) e sai da barra de endereço.
    */
   useEffect(() => {
     const code = publicCode.trim().toUpperCase();
-    if (code.length < 3) return;
-    const k = agentKeyFromUrl.trim();
-    if (k) return;
+    if (code.length < 3 || typeof window === "undefined") return;
     try {
-      const storedAgent = localStorage.getItem(storageAgentKey(code));
-      if (!storedAgent) return;
-      clearPortalStorageForCode(code);
       localStorage.removeItem(storageAgentKey(code));
-      setSavedProfile(null);
-      setFirstTicketDone(false);
-      setRequesterName("");
-      setRequesterEmail("");
-      setRequesterPhone("");
-      setRequesterDepartment("");
-      setRequesterRole("");
-      setAccess(null);
-      setAccessEmail("");
-      setAccessCode("");
-      setAccessStep("email");
-      setAccessMessage(null);
-      setAccessError(null);
-      setMyTickets(null);
-      setMyTicketsError(null);
-      setSelectedTicketId(null);
-      setDetail(null);
-      setTitle("");
-      setMessage("");
     } catch {
       /* ignore */
     }
-  }, [publicCode, agentKeyFromUrl]);
-
-  /** Troca de agentKey (reinstalacao): limpa perfil e flags neste codigo. */
-  useEffect(() => {
-    const code = publicCode.trim().toUpperCase();
-    if (code.length < 3) return;
-    const k = agentKeyFromUrl.trim();
-    if (!k) return;
-    try {
-      const prev = localStorage.getItem(storageAgentKey(code));
-      if (prev && prev !== k) {
-        clearPortalStorageForCode(code);
-        setSavedProfile(null);
-        setFirstTicketDone(false);
-        setRequesterName("");
-        setRequesterEmail("");
-        setRequesterPhone("");
-        setRequesterDepartment("");
-        setRequesterRole("");
-        setAccess(null);
-        setAccessEmail("");
-      setAccessCode("");
-      setAccessStep("email");
-      setAccessMessage(null);
-      setAccessError(null);
-      setMyTickets(null);
-      setMyTicketsError(null);
-      setSelectedTicketId(null);
-      setDetail(null);
-        setTitle("");
-        setMessage("");
-      }
-      localStorage.setItem(storageAgentKey(code), k);
-    } catch {
-      /* ignore */
-    }
-  }, [publicCode, agentKeyFromUrl]);
-
-  useEffect(() => {
-    const code = publicCode.trim().toUpperCase();
-    if (code.length < 3) return;
-    const k = agentKeyFromUrl.trim();
-    let profile: SavedRequesterProfile | null = null;
-    try {
-      // Perfil so da sessao atual; apaga o legado em localStorage para o
-      // proximo usuario do PC nao ver os dados do ultimo solicitante.
-      localStorage.removeItem(storageProfileKey(code));
-      profile = parseStoredProfile(
-        sessionStorage.getItem(storageProfileKey(code)),
+    const hash = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+    const deviceToken = hash.get("deviceToken")?.trim() ?? "";
+    if (deviceToken) {
+      window.history.replaceState(
+        null,
+        "",
+        window.location.pathname + window.location.search,
       );
+      void exchangeDeviceToken(code, deviceToken).then((session) => {
+        if (session) {
+          setDeviceSession(session);
+          showToast({
+            title: session.hostname
+              ? `Computador identificado: ${session.hostname}. Informe seu nome ao abrir o chamado.`
+              : "Computador identificado. Informe seu nome ao abrir o chamado.",
+            variant: "success",
+          });
+        } else {
+          showToast({
+            title:
+              "Link do atalho expirado. Abra de novo pelo atalho VisoHelp ou peça o código pelo e-mail.",
+            variant: "error",
+          });
+        }
+      });
+      return;
+    }
+    setDeviceSession(loadDeviceSession(code));
+    if (agentKeyFromUrl.trim()) {
+      const u = new URL(window.location.href);
+      u.searchParams.delete("agentKey");
+      window.history.replaceState(null, "", u.pathname + u.search + u.hash);
+    }
+  }, [publicCode, agentKeyFromUrl]);
+
+  useEffect(() => {
+    const code = publicCode.trim().toUpperCase();
+    if (code.length < 3) return;
+    const k = agentKeyFromUrl.trim();
+    try {
+      // Perfil de pessoa não é restaurado de storage nenhum (PC
+      // compartilhado); apaga legados p/ não vazar o último solicitante.
+      localStorage.removeItem(storageProfileKey(code));
+      sessionStorage.removeItem(storageProfileKey(code));
     } catch {
       /* ignore */
     }
@@ -388,16 +365,7 @@ export function AbrirChamadoClient() {
     const storedAccess = loadRequesterAccess(code);
     setAccess(storedAccess);
     if (storedAccess) setAccessEmail(storedAccess.email);
-    if (profile) {
-      setSavedProfile(profile);
-      setRequesterName(profile.name);
-      setRequesterEmail(profile.email);
-      setRequesterPhone(profile.phone);
-      setRequesterDepartment(profile.department);
-      setRequesterRole(profile.role);
-      if (!storedAccess) setAccessEmail(profile.email);
-      return;
-    }
+    // Sem restaurar nome/e-mail: cada solicitante se identifica de novo.
     setSavedProfile(null);
   }, [publicCode, agentKeyFromUrl]);
 
@@ -410,8 +378,9 @@ export function AbrirChamadoClient() {
   const portalAuth: PortalAuth = {
     agentKey,
     requesterToken: access?.token ?? null,
+    deviceSession: deviceSession?.session ?? null,
   };
-  const canListTickets = Boolean(agentKey || access);
+  const canListTickets = Boolean(agentKey || access || deviceSession);
 
   /** Codigo vencido/invalido: derruba o acesso e volta ao passo do e-mail. */
   const expireAccess = useCallback(
@@ -438,7 +407,7 @@ export function AbrirChamadoClient() {
     ): Promise<boolean> => {
       const code = publicCode.trim().toUpperCase();
       const auth = authOverride ?? portalAuth;
-      if (!code || (!auth.agentKey && !auth.requesterToken)) return false;
+      if (!code || (!auth.agentKey && !auth.requesterToken && !auth.deviceSession)) return false;
       setMyTicketsLoading(true);
       if (page === 1) setMyTicketsError(null);
       try {
@@ -481,7 +450,7 @@ export function AbrirChamadoClient() {
     },
     // portalAuth e derivado de agentKey/access; deps explicitas abaixo.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [publicCode, agentKey, access, expireAccess],
+    [publicCode, agentKey, access, deviceSession, expireAccess],
   );
 
   const fetchDetail = useCallback(
@@ -530,7 +499,7 @@ export function AbrirChamadoClient() {
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [publicCode, agentKey, access, canListTickets, expireAccess],
+    [publicCode, agentKey, access, deviceSession, canListTickets, expireAccess],
   );
 
   useEffect(() => {
@@ -604,6 +573,7 @@ export function AbrirChamadoClient() {
       const ok = await fetchMyTickets(1, {
         agentKey: "",
         requesterToken: token,
+        deviceSession: deviceSession?.session ?? null,
       });
       if (!ok) {
         // fetchMyTickets ja tratou expiracao; se sobrou erro de lista, e o codigo.
@@ -617,7 +587,12 @@ export function AbrirChamadoClient() {
         return;
       }
       setAccess(saveRequesterAccess(code, token, accessEmail));
-      if (agentKey) void fetchMyTickets(1, { agentKey, requesterToken: token });
+      if (agentKey || deviceSession)
+        void fetchMyTickets(1, {
+          agentKey,
+          requesterToken: token,
+          deviceSession: deviceSession?.session ?? null,
+        });
       setAccessCode("");
       setAccessMessage(null);
       setShowAccessPanel(false);
@@ -632,6 +607,8 @@ export function AbrirChamadoClient() {
     const code = publicCode.trim().toUpperCase();
     if (code) {
       clearRequesterAccess(code);
+      clearDeviceSession(code);
+      setDeviceSession(null);
       try {
         sessionStorage.removeItem(storageProfileKey(code));
         sessionStorage.removeItem(storageEmailKey(code));
@@ -687,6 +664,7 @@ export function AbrirChamadoClient() {
             body: text,
             agentKey: agentKey || null,
             requesterToken: access?.token ?? null,
+            deviceSession: deviceSession?.session ?? null,
           }),
         },
       );
@@ -720,9 +698,10 @@ export function AbrirChamadoClient() {
 
   function persistProfile(code: string, p: SavedRequesterProfile) {
     try {
-      // Perfil so na sessao da aba (nao vaza p/ proximo usuario do PC);
-      // a flag de primeiro chamado nao guarda dado pessoal.
-      sessionStorage.setItem(storageProfileKey(code), JSON.stringify(p));
+      // Nome/e-mail da pessoa NUNCA são salvos no PC (nem sessionStorage):
+      // ficam só na memória desta aba e somem ao fechar/recarregar. Em PC
+      // compartilhado, cada solicitante se identifica por chamado.
+      sessionStorage.removeItem(storageProfileKey(code));
       localStorage.setItem(storageFirstTicketKey(code), "1");
     } catch {
       /* ignore */
@@ -787,7 +766,8 @@ export function AbrirChamadoClient() {
         requesterDepartment: prof.department || null,
         requesterRole: prof.role || null,
       };
-      if (agentKeyFromUrl) body.agentKey = agentKeyFromUrl;
+      if (deviceSession) body.deviceSession = deviceSession.session;
+      else if (agentKeyFromUrl) body.agentKey = agentKeyFromUrl;
 
       const res = await fetch(`${api}/api/v1/public/tickets`, {
         method: "POST",
@@ -809,7 +789,7 @@ export function AbrirChamadoClient() {
       persistProfile(code, prof);
       setMyTickets(null);
       setMyTicketsError(null);
-      if (!agentKey && !access) {
+      if (!agentKey && !access && !deviceSession) {
         setAccessStep("email");
         setAccessError(null);
         setAccessMessage(

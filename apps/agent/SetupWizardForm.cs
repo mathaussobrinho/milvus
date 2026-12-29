@@ -49,7 +49,9 @@ public sealed class SetupWizardForm : Form
         table.Controls.Add(intro, 0, 0);
 
         table.Controls.Add(new Label { Text = "Codigo (KEY):", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 1);
-        _keyBox = new TextBox { Width = 320, MaxLength = 8 };
+        // Código público atual tem 10 caracteres (legados curtos também
+        // cabem); aceita colar com espaços/hífens, normaliza na instalação.
+        _keyBox = new TextBox { Width = 320, MaxLength = 32, CharacterCasing = CharacterCasing.Upper };
         table.Controls.Add(_keyBox, 1, 1);
 
         _installBtn = new Button
@@ -73,7 +75,8 @@ public sealed class SetupWizardForm : Form
 
     private async Task InstallAsync()
     {
-        var key = _keyBox.Text.Trim().ToUpperInvariant();
+        var key = new string(_keyBox.Text.Where(char.IsLetterOrDigit).ToArray())
+            .ToUpperInvariant();
         var api = InstallConfigLoader.GetApiBase(_installConfig);
         var web = InstallConfigLoader.GetWebBaseUrl(_installConfig);
 
@@ -124,6 +127,9 @@ public sealed class SetupWizardForm : Form
             };
             File.WriteAllText(_configPath,
                 JsonSerializer.Serialize(cfgRoot, new JsonSerializerOptions { WriteIndented = true }));
+            // Config por máquina: outros usuários do PC compartilhado usam a
+            // mesma instalação/dispositivo sem refazer o assistente.
+            AgentKeyStore.GrantAuthenticatedUsers(_configPath);
 
             var sourceExe = Environment.ProcessPath ?? Environment.GetCommandLineArgs()[0];
             var sourceDir = Path.GetDirectoryName(sourceExe) ?? "";
@@ -136,7 +142,7 @@ public sealed class SetupWizardForm : Form
             {
                 File.Copy(fullSource, fullTarget, true);
                 RegisterRun(fullTarget);
-                CreateDesktopShortcut(web, key);
+                CreateDesktopShortcut(fullTarget, web, key);
 
                 MessageBox.Show(this,
                     "Instalacao concluida. O VisoHelp sera aberto a partir da pasta do aplicativo.",
@@ -148,7 +154,7 @@ public sealed class SetupWizardForm : Form
             }
 
             RegisterRun(fullTarget);
-            CreateDesktopShortcut(web, key);
+            CreateDesktopShortcut(fullTarget, web, key);
 
             DialogResult = DialogResult.OK;
             Close();
@@ -176,16 +182,39 @@ public sealed class SetupWizardForm : Form
         key?.SetValue("VisoHelpAgent", $"\"{exePath}\"", Microsoft.Win32.RegistryValueKind.String);
     }
 
-    private static void CreateDesktopShortcut(string webBase, string key)
+    /// <summary>
+    /// Atalho chama o próprio agente (--abrir-chamado), que pede link de uso
+    /// único à API: a chave longa do agente nunca vai p/ URL/atalho/log.
+    /// Fallback sem COM: .url só com o código público do cliente.
+    /// </summary>
+    private static void CreateDesktopShortcut(string exePath, string webBase, string key)
     {
+        var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
         try
         {
-            var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-            var path = Path.Combine(desktop, "VisoHelp Abrir chamado.url");
-            var agentKey = AgentKeyStore.GetOrCreate();
-            var url =
-                $"{webBase}/abrir-chamado?key={Uri.EscapeDataString(key)}&agentKey={Uri.EscapeDataString(agentKey)}";
-            File.WriteAllText(path,
+            var shellType = Type.GetTypeFromProgID("WScript.Shell");
+            if (shellType is not null)
+            {
+                dynamic shell = Activator.CreateInstance(shellType)!;
+                dynamic shortcut = shell.CreateShortcut(
+                    Path.Combine(desktop, "VisoHelp Abrir chamado.lnk"));
+                shortcut.TargetPath = exePath;
+                shortcut.Arguments = "--abrir-chamado";
+                shortcut.WorkingDirectory = Path.GetDirectoryName(exePath) ?? "";
+                shortcut.Description = "Abrir chamado VisoHelp neste computador";
+                shortcut.Save();
+                return;
+            }
+        }
+        catch
+        {
+            /* cai p/ .url abaixo */
+        }
+        try
+        {
+            var url = $"{webBase}/abrir-chamado?key={Uri.EscapeDataString(key)}";
+            File.WriteAllText(
+                Path.Combine(desktop, "VisoHelp Abrir chamado.url"),
                 "[InternetShortcut]\r\nURL=" + url + "\r\n");
         }
         catch

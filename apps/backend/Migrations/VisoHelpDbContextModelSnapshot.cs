@@ -335,11 +335,24 @@ namespace VisoHelp.Api.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("id");
 
+                    b.Property<string>("AdoptionStatus")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("active")
+                        .HasColumnName("adoption_status");
+
                     b.Property<string>("AgentKeyHash")
                         .IsRequired()
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)")
                         .HasColumnName("agent_key_hash");
+
+                    b.Property<string>("AgentVersion")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("agent_version");
 
                     b.Property<string>("AntivirusSummary")
                         .HasMaxLength(200)
@@ -368,6 +381,15 @@ namespace VisoHelp.Api.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
+
+                    b.Property<string>("DiskSummary")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)")
+                        .HasColumnName("disk_summary");
+
+                    b.Property<int?>("FreeDiskGb")
+                        .HasColumnType("integer")
+                        .HasColumnName("free_disk_gb");
 
                     b.Property<string>("GpuSummary")
                         .HasMaxLength(500)
@@ -414,6 +436,10 @@ namespace VisoHelp.Api.Migrations
                         .HasMaxLength(120)
                         .HasColumnType("character varying(120)")
                         .HasColumnName("operating_system");
+
+                    b.Property<Guid?>("PossibleDuplicateOfDeviceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("possible_duplicate_of_device_id");
 
                     b.Property<string>("TenantId")
                         .IsRequired()
@@ -499,6 +525,56 @@ namespace VisoHelp.Api.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("device_alerts", (string)null);
+                });
+
+            modelBuilder.Entity("VisoHelp.Api.Domain.DevicePortalToken", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid>("DeviceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("device_id");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("expires_at");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("kind");
+
+                    b.Property<string>("TenantId")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<string>("TokenHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("token_hash");
+
+                    b.Property<DateTimeOffset?>("UsedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("used_at");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DeviceId");
+
+                    b.HasIndex("TokenHash");
+
+                    b.ToTable("device_portal_tokens", (string)null);
                 });
 
             modelBuilder.Entity("VisoHelp.Api.Domain.EmailOutbox", b =>

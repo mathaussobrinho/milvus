@@ -29,6 +29,8 @@ public static class AdminEndpoints
 
         admin.MapPost("/clients/{id:guid}/rotate-public-code", RotatePublicCodeAsync);
         admin.MapPost("/devices/{id:guid}/rotate-agent-key", RotateAgentKeyAsync);
+        admin.MapPost("/devices/{id:guid}/approve-adoption", ApproveAdoptionAsync);
+        admin.MapPost("/devices/{id:guid}/reject-adoption", RejectAdoptionAsync);
 
         admin.MapGet("/admin/service-keys", ListServiceKeysAsync);
         admin.MapPost("/admin/service-keys", CreateServiceKeyAsync);
@@ -349,6 +351,86 @@ public static class AdminEndpoints
             null, http.Connection.RemoteIpAddress?.ToString());
         await db.SaveChangesAsync(ct);
         return Results.Ok(new { device.Id, agentKey });
+    }
+
+    /// <summary>
+    /// Quarentena de reinstalação: Admin aprova o dispositivo pendente como
+    /// novo OU funde no existente (MergeIntoDeviceId): a chave nova passa a
+    /// valer no dispositivo antigo, histórico/chamados ficam onde estão e o
+    /// pendente some. MAC sozinho nunca faz isso — só decisão do Admin.
+    /// </summary>
+    private static async Task<IResult> ApproveAdoptionAsync(
+        Guid id, ApproveAdoptionRequest body, ClaimsPrincipal user, HttpContext http,
+        VisoHelpDbContext db, CancellationToken ct)
+    {
+        var pending = await db.Devices.FirstOrDefaultAsync(d => d.Id == id, ct);
+        if (pending is null)
+            return Validation.NotFound("Dispositivo não encontrado.");
+        if (pending.AdoptionStatus != "pending")
+            return Validation.Conflict("Dispositivo não está aguardando adoção.");
+        var now = DateTimeOffset.UtcNow;
+        if (body.MergeIntoDeviceId is { } targetId)
+        {
+            if (targetId == id)
+                return Validation.BadRequest("Destino da fusão inválido.");
+            var target = await db.Devices.FirstOrDefaultAsync(d => d.Id == targetId, ct);
+            if (target is null || target.AdoptionStatus != "active" ||
+                target.ClientId != pending.ClientId || target.TenantId != pending.TenantId)
+                return Validation.BadRequest("Dispositivo de destino inválido para fusão.");
+            // A chave do agente reinstalado passa a identificar o dispositivo
+            // antigo; inventário mais recente (o do pendente) acompanha.
+            target.AgentKeyHash = pending.AgentKeyHash;
+            target.Hostname = pending.Hostname;
+            target.Username = pending.Username;
+            target.OperatingSystem = pending.OperatingSystem;
+            if (pending.IpAddress.Length > 0) target.IpAddress = pending.IpAddress;
+            if (pending.MacAddress.Length > 0) target.MacAddress = pending.MacAddress;
+            target.TotalRamMb = pending.TotalRamMb ?? target.TotalRamMb;
+            target.TotalDiskGb = pending.TotalDiskGb ?? target.TotalDiskGb;
+            target.FreeDiskGb = pending.FreeDiskGb ?? target.FreeDiskGb;
+            target.DiskSummary = pending.DiskSummary ?? target.DiskSummary;
+            target.AntivirusSummary = pending.AntivirusSummary ?? target.AntivirusSummary;
+            target.CpuSummary = pending.CpuSummary ?? target.CpuSummary;
+            target.GpuSummary = pending.GpuSummary ?? target.GpuSummary;
+            target.LastOsBootAt = pending.LastOsBootAt ?? target.LastOsBootAt;
+            target.CpuTempC = pending.CpuTempC ?? target.CpuTempC;
+            target.AgentVersion = pending.AgentVersion ?? target.AgentVersion;
+            target.IsOnline = true;
+            target.LastSeenAt = pending.LastSeenAt;
+            target.UpdatedAt = now;
+            await db.DevicePortalTokens.Where(t => t.DeviceId == pending.Id).ExecuteDeleteAsync(ct);
+            await db.DeviceAlerts.Where(a => a.DeviceId == pending.Id).ExecuteDeleteAsync(ct);
+            // Remove o pendente antes de gravar o hash no alvo (índice único).
+            db.Devices.Remove(pending);
+            AdminAudit.Add(db, target.TenantId, user, "device_adoption_merged", "device",
+                target.Id.ToString(), pending.Hostname, http.Connection.RemoteIpAddress?.ToString());
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(new { target.Id, adoptionStatus = "active", merged = true });
+        }
+        pending.AdoptionStatus = "active";
+        pending.PossibleDuplicateOfDeviceId = null;
+        pending.UpdatedAt = now;
+        AdminAudit.Add(db, pending.TenantId, user, "device_adoption_approved", "device",
+            pending.Id.ToString(), pending.Hostname, http.Connection.RemoteIpAddress?.ToString());
+        await db.SaveChangesAsync(ct);
+        return Results.Ok(new { pending.Id, adoptionStatus = "active", merged = false });
+    }
+
+    private static async Task<IResult> RejectAdoptionAsync(
+        Guid id, ClaimsPrincipal user, HttpContext http, VisoHelpDbContext db, CancellationToken ct)
+    {
+        var pending = await db.Devices.FirstOrDefaultAsync(d => d.Id == id, ct);
+        if (pending is null)
+            return Validation.NotFound("Dispositivo não encontrado.");
+        if (pending.AdoptionStatus != "pending")
+            return Validation.Conflict("Dispositivo não está aguardando adoção.");
+        AdminAudit.Add(db, pending.TenantId, user, "device_adoption_rejected", "device",
+            pending.Id.ToString(), pending.Hostname, http.Connection.RemoteIpAddress?.ToString());
+        await db.DevicePortalTokens.Where(t => t.DeviceId == pending.Id).ExecuteDeleteAsync(ct);
+        await db.DeviceAlerts.Where(a => a.DeviceId == pending.Id).ExecuteDeleteAsync(ct);
+        db.Devices.Remove(pending);
+        await db.SaveChangesAsync(ct);
+        return Results.NoContent();
     }
 
     // ---------- Chaves de servico (Muse) ----------

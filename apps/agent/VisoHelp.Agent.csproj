@@ -8,6 +8,8 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>VisoHelp.Agent</RootNamespace>
+    <!-- Versão reportada no sync (inventário mostra agente desatualizado). Suba a cada release do pacote. -->
+    <Version>1.2.0</Version>
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <UserSecretsId>dotnet-VisoHelp.Agent-4d69c49e-d81a-45a0-8639-bbfeed16358d</UserSecretsId>

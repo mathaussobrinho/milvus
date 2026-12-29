@@ -27,9 +27,11 @@ public static class V1Endpoints
         {
             var now = DateTimeOffset.UtcNow;
             var since = now - OnlineThreshold;
-            var devices = await db.Devices.CountAsync(ct);
+            var devices = await db.Devices.CountAsync(d => d.AdoptionStatus == "active", ct);
+            var pendingDevices = await db.Devices.CountAsync(d => d.AdoptionStatus == "pending", ct);
             // Online de verdade: ultimo contato recente, nao a flag eterna.
-            var online = await db.Devices.CountAsync(d => d.IsOnline && d.LastSeenAt >= since, ct);
+            var online = await db.Devices.CountAsync(
+                d => d.AdoptionStatus == "active" && d.IsOnline && d.LastSeenAt >= since, ct);
             var alerts = await db.DeviceAlerts.CountAsync(d => !d.IsResolved, ct);
             // Resolvido nao e aberto.
             var open = await db.Tickets.CountAsync(
@@ -49,6 +51,7 @@ public static class V1Endpoints
             return Results.Ok(new
             {
                 devices,
+                pendingDevices,
                 onlineDevices = online,
                 activeAlerts = alerts,
                 openTickets = open,
@@ -611,7 +614,8 @@ public static class V1Endpoints
                     alertCounts.GetValueOrDefault(d.Id, 0),
                     ticketCounts.GetValueOrDefault(d.Id, 0),
                     d.LastSeenAt, d.TotalRamMb, d.TotalDiskGb, d.AntivirusSummary,
-                    d.CpuSummary, d.GpuSummary, d.LastOsBootAt, d.CpuTempC)).ToList();
+                    d.CpuSummary, d.GpuSummary, d.LastOsBootAt, d.CpuTempC, d.AgentVersion,
+                    d.FreeDiskGb, d.DiskSummary, d.AdoptionStatus, d.PossibleDuplicateOfDeviceId)).ToList();
             return Pagination.Requested(page, pageSize)
                 ? Results.Ok(new { items = list, page = p, pageSize = size, total })
                 : Results.Ok(list);
@@ -632,11 +636,12 @@ public static class V1Endpoints
                 d.Username, d.OperatingSystem,
                 d.IsOnline && DateTimeOffset.UtcNow - d.LastSeenAt <= OnlineThreshold,
                 unresolved, openTk, d.LastSeenAt, d.TotalRamMb, d.TotalDiskGb,
-                d.AntivirusSummary, d.CpuSummary, d.GpuSummary, d.LastOsBootAt, d.CpuTempC,
+                d.AntivirusSummary, d.CpuSummary, d.GpuSummary, d.LastOsBootAt, d.CpuTempC, d.AgentVersion,
                 d.Notes,
                 // Chave do agente nunca volta: só o hash fica no banco.
                 "****",
-                d.CreatedAt));
+                d.CreatedAt, d.FreeDiskGb, d.DiskSummary, d.AdoptionStatus,
+                d.PossibleDuplicateOfDeviceId));
         });
 
         admin.MapDelete("/devices/{id:guid}", async (Guid id, ClaimsPrincipal user, HttpContext http, VisoHelpDbContext db, CancellationToken ct) =>
@@ -647,6 +652,7 @@ public static class V1Endpoints
             AdminAudit.Add(db, device.TenantId, user, "device_deleted", "device", device.Id.ToString(),
                 device.Hostname, http.Connection.RemoteIpAddress?.ToString());
             await db.DeviceAlerts.Where(a => a.DeviceId == id).ExecuteDeleteAsync(ct);
+            await db.DevicePortalTokens.Where(t => t.DeviceId == id).ExecuteDeleteAsync(ct);
             db.Devices.Remove(device);
             await db.SaveChangesAsync(ct);
             return Results.NoContent();

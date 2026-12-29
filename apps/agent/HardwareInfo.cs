@@ -16,7 +16,10 @@ internal static class HardwareInfo
         string? CpuSummary,
         string? GpuSummary,
         DateTimeOffset? LastOsBootAt,
-        int? CpuTempC);
+        int? CpuTempC,
+        int? FreeDiskGb = null,
+        string? DiskSummary = null,
+        string? OperatingSystem = null);
 
     /// <summary>Recolhe RAM, disco, AV, CPU, GPU e boot numa thread STA.</summary>
     public static SyncSnapshot CollectForSync()
@@ -27,7 +30,8 @@ internal static class HardwareInfo
             try
             {
                 var ram = QueryTotalRamMb();
-                var disk = QuerySystemDiskGb();
+                var (disk, freeDisk) = QuerySystemDiskGb();
+                var diskSummary = QueryDiskSummary(disk);
                 var av = QueryAntivirusSummary();
                 var cpu = QueryCpuFromWmi();
                 if (string.IsNullOrWhiteSpace(cpu))
@@ -38,9 +42,9 @@ internal static class HardwareInfo
                 if (string.IsNullOrWhiteSpace(cpu))
                     cpu = QueryCpuFromRegistry();
                 var gpu = QueryGpuSummary();
-                var boot = QueryLastOsBootUtc();
+                var (boot, os) = QueryOsInfo();
                 var tempC = QueryCpuTempC();
-                result = new SyncSnapshot(ram, disk, av, cpu, gpu, boot, tempC);
+                result = new SyncSnapshot(ram, disk, av, cpu, gpu, boot, tempC, freeDisk, diskSummary, os);
             }
             catch
             {
@@ -82,7 +86,7 @@ internal static class HardwareInfo
         return null;
     }
 
-    private static int? QuerySystemDiskGb()
+    private static (int? TotalGb, int? FreeGb) QuerySystemDiskGb()
     {
         try
         {
@@ -92,13 +96,101 @@ internal static class HardwareInfo
             if (string.IsNullOrEmpty(letter))
                 letter = "C:";
             using var searcher = new ManagementObjectSearcher(
-                $"SELECT Size FROM Win32_LogicalDisk WHERE DeviceID='{letter.Replace("'", "''")}'");
+                $"SELECT Size, FreeSpace FROM Win32_LogicalDisk WHERE DeviceID='{letter.Replace("'", "''")}'");
             foreach (ManagementObject o in searcher.Get())
             {
                 try
                 {
-                    if (o["Size"] is ulong size)
-                        return (int)(size / (1024UL * 1024UL * 1024UL));
+                    int? total = o["Size"] is ulong size
+                        ? (int)(size / (1024UL * 1024UL * 1024UL)) : null;
+                    int? free = o["FreeSpace"] is ulong freeBytes
+                        ? (int)(freeBytes / (1024UL * 1024UL * 1024UL)) : null;
+                    return (total, free);
+                }
+                finally
+                {
+                    o.Dispose();
+                }
+            }
+        }
+        catch
+        {
+            /* ignore */
+        }
+
+        return (null, null);
+    }
+
+    /// <summary>
+    /// Tipo (HD/SSD/NVMe) e modelo do disco físico. MSFT_PhysicalDisk
+    /// (root\Microsoft\Windows\Storage) expõe MediaType/BusType; escolhe o
+    /// disco de tamanho mais próximo do volume do sistema. Fallback:
+    /// Win32_DiskDrive (modelo, sem tipo confiável).
+    /// </summary>
+    private static string? QueryDiskSummary(int? systemDiskGb)
+    {
+        try
+        {
+            using var searcher = new ManagementObjectSearcher(
+                @"root\Microsoft\Windows\Storage",
+                "SELECT FriendlyName, MediaType, BusType, Size FROM MSFT_PhysicalDisk");
+            string? best = null;
+            var bestDiff = long.MaxValue;
+            foreach (ManagementObject o in searcher.Get())
+            {
+                try
+                {
+                    var name = o["FriendlyName"]?.ToString()?.Trim();
+                    var media = Convert.ToInt32(o["MediaType"] ?? 0); // 3=HDD 4=SSD 5=SCM
+                    var bus = Convert.ToInt32(o["BusType"] ?? 0);     // 17=NVMe 11=SATA 7=USB
+                    var kind = media switch
+                    {
+                        4 when bus == 17 => "SSD NVMe",
+                        4 => "SSD",
+                        3 => "HD",
+                        5 => "SSD (SCM)",
+                        _ => bus == 17 ? "SSD NVMe" : "Disco"
+                    };
+                    var label = string.IsNullOrWhiteSpace(name) ? kind : $"{kind} · {name}";
+                    if (systemDiskGb is { } sysGb && o["Size"] is ulong sizeBytes)
+                    {
+                        var sizeGb = (long)(sizeBytes / (1024UL * 1024UL * 1024UL));
+                        var diff = Math.Abs(sizeGb - sysGb);
+                        if (diff < bestDiff)
+                        {
+                            bestDiff = diff;
+                            best = label;
+                        }
+                    }
+                    else
+                    {
+                        best ??= label;
+                    }
+                }
+                finally
+                {
+                    o.Dispose();
+                }
+            }
+            if (!string.IsNullOrWhiteSpace(best))
+                return best;
+        }
+        catch
+        {
+            /* ignore */
+        }
+
+        try
+        {
+            using var searcher = new ManagementObjectSearcher(
+                "SELECT Model FROM Win32_DiskDrive WHERE MediaType LIKE '%fixed%'");
+            foreach (ManagementObject o in searcher.Get())
+            {
+                try
+                {
+                    var model = o["Model"]?.ToString()?.Trim();
+                    if (!string.IsNullOrWhiteSpace(model))
+                        return model;
                 }
                 finally
                 {
@@ -118,7 +210,7 @@ internal static class HardwareInfo
     {
         try
         {
-            using var searcher = new ManagementObjectSearcher(@"root\SecurityCenter2", "SELECT * FROM AntiVirusProduct");
+            using var searcher = new ManagementObjectSearcher(@"root\SecurityCenter2", "SELECT displayName, productState FROM AntiVirusProduct");
             var names = new List<string>();
             foreach (ManagementObject o in searcher.Get())
             {
@@ -126,7 +218,16 @@ internal static class HardwareInfo
                 {
                     var dn = o["displayName"]?.ToString();
                     if (!string.IsNullOrWhiteSpace(dn))
-                        names.Add(dn.Trim());
+                    {
+                        // productState: byte do meio 0x10/0x11 = ativo;
+                        // byte baixo 0x10 = definições desatualizadas.
+                        var state = Convert.ToInt32(o["productState"] ?? 0);
+                        var active = ((state >> 8) & 0xFF) is 0x10 or 0x11;
+                        var outdated = (state & 0xFF) == 0x10;
+                        var status = !active ? "desativado"
+                            : outdated ? "ativo, desatualizado" : "ativo";
+                        names.Add($"{dn.Trim()} ({status})");
+                    }
                 }
                 finally
                 {
@@ -284,20 +385,21 @@ internal static class HardwareInfo
         try
         {
             using var searcher = new ManagementObjectSearcher(@"root\WMI", "SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature");
+            int? hottest = null;
             foreach (ManagementObject o in searcher.Get())
             {
                 try
                 {
-                    var raw = o["CurrentTemperature"];
-                    var c = TryConvertAcpiThermalTenthsKelvinToC(raw);
-                    if (c.HasValue)
-                        return c;
+                    var c = TryConvertAcpiThermalTenthsKelvinToC(o["CurrentTemperature"]);
+                    if (c.HasValue && (hottest is null || c > hottest))
+                        hottest = c;
                 }
                 finally
                 {
                     o.Dispose();
                 }
             }
+            return hottest;
         }
         catch
         {
@@ -307,22 +409,29 @@ internal static class HardwareInfo
         return null;
     }
 
-    private static DateTimeOffset? QueryLastOsBootUtc()
+    private static (DateTimeOffset? Boot, string? Os) QueryOsInfo()
     {
         try
         {
-            using var searcher = new ManagementObjectSearcher("SELECT LastBootUpTime FROM Win32_OperatingSystem");
+            using var searcher = new ManagementObjectSearcher(
+                "SELECT Caption, Version, BuildNumber, LastBootUpTime FROM Win32_OperatingSystem");
             foreach (ManagementObject o in searcher.Get())
             {
                 try
                 {
-                    var raw = o["LastBootUpTime"];
-                    if (raw is string s)
-                        return new DateTimeOffset(ManagementDateTimeConverter.ToDateTime(s));
-                    if (raw is DateTime dt)
-                        return new DateTimeOffset(dt);
-                    if (raw is DateTimeOffset dtoRaw)
-                        return dtoRaw;
+                    DateTimeOffset? boot = o["LastBootUpTime"] switch
+                    {
+                        string s => new DateTimeOffset(ManagementDateTimeConverter.ToDateTime(s)),
+                        DateTime dt => new DateTimeOffset(dt),
+                        DateTimeOffset dto => dto,
+                        _ => null
+                    };
+                    var caption = o["Caption"]?.ToString()?.Trim();
+                    var build = o["BuildNumber"]?.ToString()?.Trim();
+                    var os = string.IsNullOrWhiteSpace(caption) ? null
+                        : string.IsNullOrWhiteSpace(build) ? caption
+                        : $"{caption} (build {build})";
+                    return (boot, os);
                 }
                 finally
                 {
@@ -335,6 +444,6 @@ internal static class HardwareInfo
             /* ignore */
         }
 
-        return null;
+        return (null, null);
     }
 }

@@ -30,6 +30,7 @@ public class VisoHelpDbContext(
     public DbSet<TicketEvent> TicketEvents => Set<TicketEvent>();
     public DbSet<ServiceApiKey> ServiceApiKeys => Set<ServiceApiKey>();
     public DbSet<RequesterAccessToken> RequesterAccessTokens => Set<RequesterAccessToken>();
+    public DbSet<DevicePortalToken> DevicePortalTokens => Set<DevicePortalToken>();
     public DbSet<AdminAuditLog> AdminAuditLogs => Set<AdminAuditLog>();
     public DbSet<EmailOutbox> EmailOutbox => Set<EmailOutbox>();
     public DbSet<IdempotencyRecord> IdempotencyRecords => Set<IdempotencyRecord>();
@@ -78,8 +79,13 @@ public class VisoHelpDbContext(
             entity.Property(d => d.ClientId).HasColumnName("client_id");
             entity.Property(d => d.TotalRamMb).HasColumnName("total_ram_mb");
             entity.Property(d => d.TotalDiskGb).HasColumnName("total_disk_gb");
+            entity.Property(d => d.FreeDiskGb).HasColumnName("free_disk_gb");
+            entity.Property(d => d.DiskSummary).HasColumnName("disk_summary").HasMaxLength(300);
+            entity.Property(d => d.AdoptionStatus).HasColumnName("adoption_status").HasMaxLength(20).IsRequired().HasDefaultValue("active");
+            entity.Property(d => d.PossibleDuplicateOfDeviceId).HasColumnName("possible_duplicate_of_device_id");
             entity.Property(d => d.AntivirusSummary).HasColumnName("antivirus_summary").HasMaxLength(200);
             entity.Property(d => d.CpuSummary).HasColumnName("cpu_summary").HasMaxLength(300);
+            entity.Property(d => d.AgentVersion).HasColumnName("agent_version").HasMaxLength(40);
             entity.Property(d => d.GpuSummary).HasColumnName("gpu_summary").HasMaxLength(500);
             entity.Property(d => d.LastOsBootAt).HasColumnName("last_os_boot_at");
             entity.Property(d => d.CpuTempC).HasColumnName("cpu_temp_c");
@@ -92,6 +98,22 @@ public class VisoHelpDbContext(
                 .WithMany()
                 .HasForeignKey(d => d.ClientId)
                 .OnDelete(DeleteBehavior.SetNull);
+        });
+
+        modelBuilder.Entity<DevicePortalToken>(entity =>
+        {
+            entity.ToTable("device_portal_tokens");
+            entity.HasKey(t => t.Id);
+            entity.Property(t => t.Id).HasColumnName("id");
+            entity.Property(t => t.TenantId).HasColumnName("tenant_id").HasMaxLength(100).IsRequired();
+            entity.Property(t => t.DeviceId).HasColumnName("device_id");
+            entity.Property(t => t.Kind).HasColumnName("kind").HasMaxLength(20).IsRequired();
+            entity.Property(t => t.TokenHash).HasColumnName("token_hash").HasMaxLength(64).IsRequired();
+            entity.Property(t => t.ExpiresAt).HasColumnName("expires_at");
+            entity.Property(t => t.UsedAt).HasColumnName("used_at");
+            entity.Property(t => t.CreatedAt).HasColumnName("created_at");
+            entity.HasIndex(t => t.TokenHash);
+            entity.HasIndex(t => t.DeviceId);
         });
 
         modelBuilder.Entity<DeviceAlert>(entity =>
@@ -464,6 +486,7 @@ public class VisoHelpDbContext(
         modelBuilder.Entity<SlaPolicy>().HasQueryFilter(e => TenantBypass || e.TenantId == CurrentTenantId);
         modelBuilder.Entity<ServiceApiKey>().HasQueryFilter(e => TenantBypass || e.TenantId == CurrentTenantId);
         modelBuilder.Entity<RequesterAccessToken>().HasQueryFilter(e => TenantBypass || e.TenantId == CurrentTenantId);
+        modelBuilder.Entity<DevicePortalToken>().HasQueryFilter(e => TenantBypass || e.TenantId == CurrentTenantId);
         modelBuilder.Entity<AdminAuditLog>().HasQueryFilter(e => TenantBypass || e.TenantId == CurrentTenantId);
         modelBuilder.Entity<EmailVerificationToken>().HasQueryFilter(e => TenantBypass || e.TenantId == CurrentTenantId);
         // EmailOutbox/IdempotencyRecord: sem filtro (worker/escopo próprio), nunca expostos por API.
