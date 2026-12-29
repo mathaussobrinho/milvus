@@ -132,3 +132,37 @@ npm start
 - Vermelho: alertas e criticidade
 - Azul: acoes primarias
 - Preto: estrutura e tema escuro
+
+## Backend multi-tenant (Fases 1-2)
+
+- **Tenant**: cada empresa e um tenant (slug). Cadastro self-service em
+  `POST /api/v1/auth/signup` cria tenant trial de 7 dias + admin e ja devolve
+  o JWT. Login resolve o tenant pelo usuario (se o e-mail existir em mais de
+  uma empresa, informe `tenantSlug`). Dados legados = tenant `default`.
+  Isolamento por query filters do EF + claim `tenant_id`.
+- **Portal**: codigo publico do cliente (10 caracteres, rotacionavel por
+  Admin em `POST /clients/{id}/rotate-public-code`) resolve tenant+cliente.
+  Ler/responder chamado exige token do solicitante enviado por e-mail
+  (`POST /public/requester-access`, vale 24h) ou o agentKey do dispositivo;
+  e-mail digitado sozinho nao autoriza mais.
+- **Agente**: primeiro sync exige o codigo publico do cliente; sync nunca
+  move dispositivo de cliente/tenant (409). Chave do agente aparece mascarada;
+  rotacao por Admin em `POST /devices/{id}/rotate-agent-key`.
+- **E-mail (SMTP por env)**: `Email__Host/Port/User/Password/From/EnableSsl`.
+  Sem SMTP, envio e no-op e nenhum fluxo quebra. Cobre cadastro, reset de
+  senha, chamado aberto/atualizado/encerrado e alerta de SLA.
+- **SLA**: prazos por prioridade em minutos de horario comercial do tenant
+  (`GET/PUT /tenant/sla-policies`, `GET/PATCH /tenant`), `FirstResponseAt`/
+  `ResolvedAt`, alertas em `GET /sla/alerts` + e-mail automatico no estouro,
+  auditoria em `GET /tickets/{id}/events`, exportacao
+  `GET /reports/tickets.csv` e `.pdf`.
+- **Chave de servico (Muse)**: Admin gera em `POST /admin/service-keys`
+  (valor aparece uma vez; no banco so o hash SHA-256). Uso:
+  `Authorization: Bearer vh_live_...`, escopo operacional do tenant (sem
+  excluir/gerir analistas/chaves), rate limit proprio. Rotacao/revogacao nos
+  mesmos endpoints. Bootstrap opcional por env `ServiceApi__KeyHash` (hash) +
+  `ServiceApi__TenantId`.
+- **Paginacao**: listas aceitam `?page=&pageSize=` e devolvem
+  `{items,page,pageSize,total}`; sem parametros, lista pura (compat).
+- **Testes**: `dotnet test apps/backend.Tests/VisoHelp.Api.Tests.csproj`
+  (inclui isolamento tenant A != B).

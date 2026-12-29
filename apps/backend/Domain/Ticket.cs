@@ -23,6 +23,14 @@ public class Ticket
     /// <summary>Cargo do solicitante (portal publico).</summary>
     public string? RequesterRole { get; set; }
     public string Status { get; set; } = "open";
+    /// <summary>Primeiro comentario publico de analista (SLA de primeira resposta).</summary>
+    public DateTimeOffset? FirstResponseAt { get; set; }
+    /// <summary>Quando entrou em resolved/closed (SLA de resolucao).</summary>
+    public DateTimeOffset? ResolvedAt { get; set; }
+    public DateTimeOffset? SlaFirstResponseDueAt { get; set; }
+    public DateTimeOffset? SlaResolutionDueAt { get; set; }
+    public DateTimeOffset? SlaFirstResponseAlertSentAt { get; set; }
+    public DateTimeOffset? SlaResolutionAlertSentAt { get; set; }
     public string Priority { get; set; } = "medium";
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;

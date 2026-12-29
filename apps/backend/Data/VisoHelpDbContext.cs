@@ -1,10 +1,20 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using VisoHelp.Api.Domain;
+using VisoHelp.Api.Services;
 
 namespace VisoHelp.Api.Data;
 
-public class VisoHelpDbContext(DbContextOptions<VisoHelpDbContext> options) : DbContext(options)
+public class VisoHelpDbContext(
+    DbContextOptions<VisoHelpDbContext> options,
+    TenantContext? tenantContext = null) : DbContext(options)
 {
+    private readonly TenantContext _tenant = tenantContext ?? new TenantContext();
+
+    // Lidos pelos query filters (Fase 1): sem tenant e sem bypass, nada aparece.
+    public string? CurrentTenantId => _tenant.TenantId;
+    public bool TenantBypass => _tenant.Bypass;
+
     public DbSet<Device> Devices => Set<Device>();
     public DbSet<DeviceAlert> DeviceAlerts => Set<DeviceAlert>();
     public DbSet<Ticket> Tickets => Set<Ticket>();
@@ -15,9 +25,36 @@ public class VisoHelpDbContext(DbContextOptions<VisoHelpDbContext> options) : Db
     public DbSet<AnalystTeam> AnalystTeams => Set<AnalystTeam>();
     public DbSet<PasswordResetToken> PasswordResetTokens => Set<PasswordResetToken>();
     public DbSet<TicketComment> TicketComments => Set<TicketComment>();
+    public DbSet<Tenant> Tenants => Set<Tenant>();
+    public DbSet<SlaPolicy> SlaPolicies => Set<SlaPolicy>();
+    public DbSet<TicketEvent> TicketEvents => Set<TicketEvent>();
+    public DbSet<ServiceApiKey> ServiceApiKeys => Set<ServiceApiKey>();
+    public DbSet<RequesterAccessToken> RequesterAccessTokens => Set<RequesterAccessToken>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        // Sqlite (testes/dev) nao ordena/compara DateTimeOffset: grava ticks.
+        // Postgres (producao) usa timestamp with time zone normalmente.
+        if (Database.ProviderName?.Contains("Sqlite", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            var converter = new ValueConverter<DateTimeOffset, long>(
+                v => v.UtcTicks,
+                v => new DateTimeOffset(v, TimeSpan.Zero));
+            var nullableConverter = new ValueConverter<DateTimeOffset?, long?>(
+                v => v.HasValue ? v.Value.UtcTicks : null,
+                v => v.HasValue ? new DateTimeOffset(v.Value, TimeSpan.Zero) : null);
+            foreach (var entityType in modelBuilder.Model.GetEntityTypes())
+            {
+                foreach (var property in entityType.GetProperties())
+                {
+                    if (property.ClrType == typeof(DateTimeOffset))
+                        property.SetValueConverter(converter);
+                    else if (property.ClrType == typeof(DateTimeOffset?))
+                        property.SetValueConverter(nullableConverter);
+                }
+            }
+        }
+
         modelBuilder.Entity<Device>(entity =>
         {
             entity.ToTable("devices");
@@ -55,6 +92,7 @@ public class VisoHelpDbContext(DbContextOptions<VisoHelpDbContext> options) : Db
             entity.ToTable("device_alerts");
             entity.HasKey(d => d.Id);
             entity.Property(d => d.Id).HasColumnName("id");
+            entity.Property(d => d.TenantId).HasColumnName("tenant_id").HasMaxLength(100).IsRequired().HasDefaultValue(Tenant.DefaultId);
             entity.Property(d => d.DeviceId).HasColumnName("device_id");
             entity.Property(d => d.Level).HasColumnName("level").HasMaxLength(20).IsRequired();
             entity.Property(d => d.Message).HasColumnName("message").HasMaxLength(500).IsRequired();
@@ -84,6 +122,12 @@ public class VisoHelpDbContext(DbContextOptions<VisoHelpDbContext> options) : Db
             entity.Property(t => t.Priority).HasColumnName("priority").HasMaxLength(30).IsRequired();
             entity.Property(t => t.CreatedAt).HasColumnName("created_at");
             entity.Property(t => t.UpdatedAt).HasColumnName("updated_at");
+            entity.Property(t => t.FirstResponseAt).HasColumnName("first_response_at");
+            entity.Property(t => t.ResolvedAt).HasColumnName("resolved_at");
+            entity.Property(t => t.SlaFirstResponseDueAt).HasColumnName("sla_first_response_due_at");
+            entity.Property(t => t.SlaResolutionDueAt).HasColumnName("sla_resolution_due_at");
+            entity.Property(t => t.SlaFirstResponseAlertSentAt).HasColumnName("sla_first_response_alert_sent_at");
+            entity.Property(t => t.SlaResolutionAlertSentAt).HasColumnName("sla_resolution_alert_sent_at");
             entity.HasOne(t => t.Client)
                 .WithMany()
                 .HasForeignKey(t => t.ClientId)
@@ -130,10 +174,11 @@ public class VisoHelpDbContext(DbContextOptions<VisoHelpDbContext> options) : Db
             entity.Property(c => c.Name).HasColumnName("name").HasMaxLength(200).IsRequired();
             entity.Property(c => c.Email).HasColumnName("email").HasMaxLength(200);
             entity.Property(c => c.Phone).HasColumnName("phone").HasMaxLength(50);
-            entity.Property(c => c.PublicCode).HasColumnName("public_code").HasMaxLength(5);
+            entity.Property(c => c.PublicCode).HasColumnName("public_code").HasMaxLength(20);
             entity.Property(c => c.CreatedAt).HasColumnName("created_at");
             entity.Property(c => c.UpdatedAt).HasColumnName("updated_at");
-            entity.HasIndex(c => new { c.TenantId, c.PublicCode })
+            // Codigo publico resolve o tenant no portal/agente: unico global.
+            entity.HasIndex(c => c.PublicCode)
                 .IsUnique()
                 .HasFilter("public_code IS NOT NULL");
         });
@@ -175,6 +220,7 @@ public class VisoHelpDbContext(DbContextOptions<VisoHelpDbContext> options) : Db
             entity.Property(a => a.PasswordHash).HasColumnName("password_hash").HasMaxLength(200).IsRequired();
             entity.Property(a => a.MustChangePassword).HasColumnName("must_change_password");
             entity.Property(a => a.IsMaster).HasColumnName("is_master");
+            entity.Property(a => a.Role).HasColumnName("role").HasMaxLength(30).IsRequired().HasDefaultValue(AnalystRoles.Analista);
             entity.Property(a => a.LastLoginAt).HasColumnName("last_login_at");
             entity.Property(a => a.CreatedAt).HasColumnName("created_at");
             entity.Property(a => a.UpdatedAt).HasColumnName("updated_at");
@@ -196,6 +242,7 @@ public class VisoHelpDbContext(DbContextOptions<VisoHelpDbContext> options) : Db
         {
             entity.ToTable("analyst_teams");
             entity.HasKey(x => new { x.AnalystId, x.TeamId });
+            entity.Property(x => x.TenantId).HasColumnName("tenant_id").HasMaxLength(100).IsRequired().HasDefaultValue(Tenant.DefaultId);
             entity.Property(x => x.AnalystId).HasColumnName("analyst_id");
             entity.Property(x => x.TeamId).HasColumnName("team_id");
             entity.HasOne(x => x.Analyst)
@@ -213,6 +260,7 @@ public class VisoHelpDbContext(DbContextOptions<VisoHelpDbContext> options) : Db
             entity.ToTable("password_reset_tokens");
             entity.HasKey(x => x.Id);
             entity.Property(x => x.Id).HasColumnName("id");
+            entity.Property(x => x.TenantId).HasColumnName("tenant_id").HasMaxLength(100).IsRequired().HasDefaultValue(Tenant.DefaultId);
             entity.Property(x => x.AnalystId).HasColumnName("analyst_id");
             entity.Property(x => x.TokenHash).HasColumnName("token_hash").HasMaxLength(100).IsRequired();
             entity.Property(x => x.ExpiresAt).HasColumnName("expires_at");
@@ -223,5 +271,102 @@ public class VisoHelpDbContext(DbContextOptions<VisoHelpDbContext> options) : Db
                 .HasForeignKey(x => x.AnalystId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
+
+        modelBuilder.Entity<Tenant>(entity =>
+        {
+            entity.ToTable("tenants");
+            entity.HasKey(t => t.Id);
+            entity.Property(t => t.Id).HasColumnName("id").HasMaxLength(100);
+            entity.Property(t => t.Name).HasColumnName("name").HasMaxLength(200).IsRequired();
+            entity.Property(t => t.Status).HasColumnName("status").HasMaxLength(30).IsRequired();
+            entity.Property(t => t.Plan).HasColumnName("plan").HasMaxLength(50).IsRequired();
+            entity.Property(t => t.TrialEndsAt).HasColumnName("trial_ends_at");
+            entity.Property(t => t.TimeZoneId).HasColumnName("time_zone_id").HasMaxLength(100).IsRequired();
+            entity.Property(t => t.BusinessStartHour).HasColumnName("business_start_hour");
+            entity.Property(t => t.BusinessEndHour).HasColumnName("business_end_hour");
+            entity.Property(t => t.BusinessDays).HasColumnName("business_days").HasMaxLength(30).IsRequired();
+            entity.Property(t => t.CreatedAt).HasColumnName("created_at");
+            entity.Property(t => t.UpdatedAt).HasColumnName("updated_at");
+        });
+
+        modelBuilder.Entity<SlaPolicy>(entity =>
+        {
+            entity.ToTable("sla_policies");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Id).HasColumnName("id");
+            entity.Property(x => x.TenantId).HasColumnName("tenant_id").HasMaxLength(100).IsRequired();
+            entity.Property(x => x.Priority).HasColumnName("priority").HasMaxLength(30).IsRequired();
+            entity.Property(x => x.FirstResponseMinutes).HasColumnName("first_response_minutes");
+            entity.Property(x => x.ResolutionMinutes).HasColumnName("resolution_minutes");
+            entity.Property(x => x.CreatedAt).HasColumnName("created_at");
+            entity.Property(x => x.UpdatedAt).HasColumnName("updated_at");
+            entity.HasIndex(x => new { x.TenantId, x.Priority }).IsUnique();
+        });
+
+        modelBuilder.Entity<TicketEvent>(entity =>
+        {
+            entity.ToTable("ticket_events");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Id).HasColumnName("id");
+            entity.Property(x => x.TenantId).HasColumnName("tenant_id").HasMaxLength(100).IsRequired();
+            entity.Property(x => x.TicketId).HasColumnName("ticket_id");
+            entity.Property(x => x.Type).HasColumnName("type").HasMaxLength(50).IsRequired();
+            entity.Property(x => x.ActorName).HasColumnName("actor_name").HasMaxLength(200).IsRequired();
+            entity.Property(x => x.ActorAnalystId).HasColumnName("actor_analyst_id");
+            entity.Property(x => x.Details).HasColumnName("details").HasMaxLength(500);
+            entity.Property(x => x.CreatedAt).HasColumnName("created_at");
+            entity.HasIndex(x => new { x.TicketId, x.CreatedAt });
+            entity.HasOne(x => x.Ticket).WithMany().HasForeignKey(x => x.TicketId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<ServiceApiKey>(entity =>
+        {
+            entity.ToTable("service_api_keys");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Id).HasColumnName("id");
+            entity.Property(x => x.TenantId).HasColumnName("tenant_id").HasMaxLength(100).IsRequired();
+            entity.Property(x => x.Name).HasColumnName("name").HasMaxLength(200).IsRequired();
+            entity.Property(x => x.Prefix).HasColumnName("prefix").HasMaxLength(30).IsRequired();
+            entity.Property(x => x.KeyHash).HasColumnName("key_hash").HasMaxLength(100).IsRequired();
+            entity.Property(x => x.Scopes).HasColumnName("scopes").HasMaxLength(200).IsRequired();
+            entity.Property(x => x.CreatedByAnalystId).HasColumnName("created_by_analyst_id");
+            entity.Property(x => x.LastUsedAt).HasColumnName("last_used_at");
+            entity.Property(x => x.RevokedAt).HasColumnName("revoked_at");
+            entity.Property(x => x.CreatedAt).HasColumnName("created_at");
+            entity.Property(x => x.UpdatedAt).HasColumnName("updated_at");
+            entity.HasIndex(x => x.KeyHash).IsUnique();
+        });
+
+        modelBuilder.Entity<RequesterAccessToken>(entity =>
+        {
+            entity.ToTable("requester_access_tokens");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Id).HasColumnName("id");
+            entity.Property(x => x.TenantId).HasColumnName("tenant_id").HasMaxLength(100).IsRequired();
+            entity.Property(x => x.ClientId).HasColumnName("client_id");
+            entity.Property(x => x.Email).HasColumnName("email").HasMaxLength(200).IsRequired();
+            entity.Property(x => x.TokenHash).HasColumnName("token_hash").HasMaxLength(100).IsRequired();
+            entity.Property(x => x.ExpiresAt).HasColumnName("expires_at");
+            entity.Property(x => x.CreatedAt).HasColumnName("created_at");
+            entity.HasIndex(x => x.TokenHash);
+            entity.HasIndex(x => new { x.ClientId, x.Email });
+        });
+
+        // Isolamento multi-tenant (Fase 1): filtro global em tudo que tem tenant.
+        modelBuilder.Entity<Device>().HasQueryFilter(e => TenantBypass || e.TenantId == CurrentTenantId);
+        modelBuilder.Entity<DeviceAlert>().HasQueryFilter(e => TenantBypass || e.TenantId == CurrentTenantId);
+        modelBuilder.Entity<Ticket>().HasQueryFilter(e => TenantBypass || e.TenantId == CurrentTenantId);
+        modelBuilder.Entity<TicketComment>().HasQueryFilter(e => TenantBypass || e.TenantId == CurrentTenantId);
+        modelBuilder.Entity<TicketEvent>().HasQueryFilter(e => TenantBypass || e.TenantId == CurrentTenantId);
+        modelBuilder.Entity<Client>().HasQueryFilter(e => TenantBypass || e.TenantId == CurrentTenantId);
+        modelBuilder.Entity<ClientEmployee>().HasQueryFilter(e => TenantBypass || e.TenantId == CurrentTenantId);
+        modelBuilder.Entity<Analyst>().HasQueryFilter(e => TenantBypass || e.TenantId == CurrentTenantId);
+        modelBuilder.Entity<Team>().HasQueryFilter(e => TenantBypass || e.TenantId == CurrentTenantId);
+        modelBuilder.Entity<AnalystTeam>().HasQueryFilter(e => TenantBypass || e.TenantId == CurrentTenantId);
+        modelBuilder.Entity<PasswordResetToken>().HasQueryFilter(e => TenantBypass || e.TenantId == CurrentTenantId);
+        modelBuilder.Entity<SlaPolicy>().HasQueryFilter(e => TenantBypass || e.TenantId == CurrentTenantId);
+        modelBuilder.Entity<ServiceApiKey>().HasQueryFilter(e => TenantBypass || e.TenantId == CurrentTenantId);
+        modelBuilder.Entity<RequesterAccessToken>().HasQueryFilter(e => TenantBypass || e.TenantId == CurrentTenantId);
     }
 }

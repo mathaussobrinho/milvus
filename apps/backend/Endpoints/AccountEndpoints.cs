@@ -3,6 +3,8 @@ using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.EntityFrameworkCore;
 using VisoHelp.Api.Contracts;
 using VisoHelp.Api.Data;
+using VisoHelp.Api.Domain;
+using VisoHelp.Api.Services;
 
 namespace VisoHelp.Api.Endpoints;
 
@@ -14,6 +16,7 @@ public static class AccountEndpoints
     {
         v1.MapGet("/account/profile", GetProfileAsync);
         v1.MapPatch("/account/profile", PatchProfileAsync);
+        v1.MapPost("/account/change-password", ChangePasswordAsync);
     }
 
     private static async Task<Results<Ok<ProfileResponse>, UnauthorizedHttpResult>> GetProfileAsync(
@@ -42,7 +45,9 @@ public static class AccountEndpoints
             analyst.AvatarDataUrl,
             analyst.IsMaster,
             analyst.MustChangePassword,
-            groups));
+            groups,
+            analyst.TenantId,
+            AnalystRoles.ForAnalyst(analyst)));
     }
 
     private static async Task<Results<NoContent, UnauthorizedHttpResult, BadRequest<object>>> PatchProfileAsync(
@@ -58,6 +63,11 @@ public static class AccountEndpoints
         if (analyst is null)
             return TypedResults.Unauthorized();
 
+        var fieldError = Validation.First(
+            Validation.Optional(body.Name, "Nome", 200),
+            Validation.Optional(body.Phone, "Telefone", 50));
+        if (fieldError is not null)
+            return TypedResults.BadRequest((object)new { error = fieldError });
         if (!string.IsNullOrWhiteSpace(body.Name))
             analyst.Name = body.Name.Trim();
         if (body.Phone is not null)
@@ -78,6 +88,35 @@ public static class AccountEndpoints
             }
         }
 
+        analyst.UpdatedAt = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync(ct);
+        return TypedResults.NoContent();
+    }
+
+    private static async Task<Results<NoContent, UnauthorizedHttpResult, BadRequest<object>>> ChangePasswordAsync(
+        ClaimsPrincipal user,
+        ChangePasswordRequest body,
+        VisoHelpDbContext db,
+        CancellationToken ct)
+    {
+        if (!AuthHelper.TryGetAnalystId(user, out var id) || AuthHelperExtensions.IsServiceKey(user))
+            return TypedResults.Unauthorized();
+        var passwordError = Validation.Password(body.NewPassword);
+        if (passwordError is not null)
+            return TypedResults.BadRequest((object)new { error = passwordError });
+        if (string.IsNullOrWhiteSpace(body.CurrentPassword))
+            return TypedResults.BadRequest((object)new { error = "Senha atual obrigatoria." });
+
+        var analyst = await db.Analysts.FirstOrDefaultAsync(a => a.Id == id, ct);
+        if (analyst is null)
+            return TypedResults.Unauthorized();
+        if (!BCrypt.Net.BCrypt.Verify(body.CurrentPassword.Trim(), analyst.PasswordHash))
+            return TypedResults.BadRequest((object)new { error = "Senha atual incorreta." });
+        if (body.CurrentPassword.Trim() == body.NewPassword.Trim())
+            return TypedResults.BadRequest((object)new { error = "A nova senha deve ser diferente da atual." });
+
+        analyst.PasswordHash = BCrypt.Net.BCrypt.HashPassword(body.NewPassword.Trim());
+        analyst.MustChangePassword = false;
         analyst.UpdatedAt = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(ct);
         return TypedResults.NoContent();

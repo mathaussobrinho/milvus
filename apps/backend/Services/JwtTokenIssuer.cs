@@ -30,7 +30,8 @@ public class JwtTokenIssuer(IConfiguration configuration)
             new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
             new(ClaimTypes.Name, analyst.Name),
             new(ClaimTypes.Role, AnalystRoles.ForAnalyst(analyst)),
-            new("role", AnalystRoles.ForAnalyst(analyst))
+            new("role", AnalystRoles.ForAnalyst(analyst)),
+            new("tenant_id", analyst.TenantId)
         };
 
         if (analyst.IsMaster)

@@ -12,6 +12,8 @@ public class Analyst
     public string PasswordHash { get; set; } = string.Empty;
     public bool MustChangePassword { get; set; }
     public bool IsMaster { get; set; }
+    /// <summary>Admin | Analista. IsMaster implica Admin (legado).</summary>
+    public string Role { get; set; } = AnalystRoles.Analista;
     public DateTimeOffset? LastLoginAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;

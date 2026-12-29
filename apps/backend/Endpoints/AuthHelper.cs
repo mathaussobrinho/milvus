@@ -12,3 +12,14 @@ public static class AuthHelper
         return sub is not null && Guid.TryParse(sub, out id);
     }
 }
+
+public static class AuthHelperExtensions
+{
+    public static string? TenantId(ClaimsPrincipal user) => user.FindFirstValue("tenant_id");
+    public static bool IsServiceKey(ClaimsPrincipal user) =>
+        user.HasClaim("auth_type", "service_key");
+    public static bool IsAdmin(ClaimsPrincipal user) =>
+        user.HasClaim("role", Domain.AnalystRoles.Admin) || user.HasClaim("is_master", "true");
+    public static string ActorName(ClaimsPrincipal user) =>
+        user.FindFirstValue(ClaimTypes.Name) ?? (IsServiceKey(user) ? "Servico (API)" : "Analista");
+}
